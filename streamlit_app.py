@@ -494,13 +494,21 @@ if submitted:
             except Exception as exc:
                 usage_error = "unexpected_error"
                 st.error(f"Unexpected error: {exc}")
+    attempt_usage = st.session_state["last_claude_usage"] or {}
+    if st.session_state["last_usage_reused"] or usage_error == "validation":
+        attempt_usage = {"input": 0, "output": 0, "cost": 0}
+    output_mode = {(True, True): "Image + caption", (True, False): "Image only",
+                   (False, True): "Caption only", (False, False): "No output selected"}
     track_usage(status=usage_status, images=usage_images, captions=usage_captions,
-                error_code=usage_error, duration_ms=(time.monotonic() - usage_started) * 1000)
+                output_mode=output_mode[(want_image, want_caption)],
+                input_tokens=attempt_usage.get("input"), output_tokens=attempt_usage.get("output"),
+                cost_inr=attempt_usage.get("cost"), error_code=usage_error,
+                duration_ms=(time.monotonic() - usage_started) * 1000)
 
 result = st.session_state.get("result")
 if result and want_image and result.get("image"):
     preview = st.empty()
-    with st.expander("Adjust photo", expanded=True):
+    with st.expander("Adjust photo", expanded=False):
         st.slider("Zoom", 0.25, 4.0, step=0.05, format="%.2f×", key="portrait_zoom")
         st.slider("Move left / right", -150, 150, step=1, key="portrait_x")
         st.slider("Move up / down", -150, 150, step=1, key="portrait_y")
