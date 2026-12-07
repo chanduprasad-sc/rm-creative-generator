@@ -3,6 +3,7 @@ export default function ({ parentElement, data }) {
   const button = parentElement.querySelector('button');
   const status = parentElement.querySelector('[role=status]');
   const caption = data.caption || '';
+  button.textContent = caption ? 'Share image and copy caption' : 'Share image';
   const bin = atob(data.png);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
