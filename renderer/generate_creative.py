@@ -425,7 +425,7 @@ def make_gradient(size: tuple[int, int], colors: tuple[str, str]) -> Image.Image
     return Image.alpha_composite(image.convert("RGBA"), glow.filter(ImageFilter.GaussianBlur(28))).convert("RGB")
 
 
-PORTRAIT_CACHE_VERSION = 3
+PORTRAIT_CACHE_VERSION = 4
 
 
 def clean_portrait_edges(cutout: Image.Image) -> Image.Image:
@@ -439,20 +439,44 @@ def clean_portrait_edges(cutout: Image.Image) -> Image.Image:
     alpha = pixels[:, :, 3].copy()
     if int(alpha.min()) >= 250:
         return cutout
-    solid = (alpha >= 224).astype(np.uint8)
     x1, y1, x2, y2 = cutout.getchannel("A").getbbox() or (0, 0, 0, 0)
+    # The mask can include a fully opaque strip of the old background. On
+    # either side, trim a continuous pale strip only when it borders dark hair
+    # (or another dark edge). Don't scan into the subject for bright pixels.
+    scan_limit = min(48, max(4, round((x2 - x1) * .07)))
+    for row in range(y1, y2):
+        visible = np.flatnonzero(alpha[row] > 24)
+        if len(visible) < 12:
+            continue
+        for start, step in ((int(visible[0]), 1), (int(visible[-1]), -1)):
+            columns = start + step * np.arange(min(scan_limit + 6, len(visible) // 2))
+            colors = pixels[row, columns, :3].astype(np.int16)
+            pale = (colors.min(axis=1) >= 120) & (np.ptp(colors, axis=1) <= 78)
+            end = np.flatnonzero(~pale)
+            if not len(end):
+                continue
+            length = int(end[0])
+            if not 1 <= length <= scan_limit or len(columns) < length + 4:
+                continue
+            inner = slice(length, length + 4)
+            if (np.all(alpha[row, columns[:length + 4]] > 24)
+                    and np.all(colors[inner].mean(axis=1) < 105)
+                    and colors[:length].mean() - colors[inner].mean() >= 70):
+                alpha[row, columns[:length]] = 0
+    pixels[:, :, 3] = alpha
+    solid = (alpha >= 224).astype(np.uint8)
     radius = min(12, max(2, round(min(x2 - x1, y2 - y1) * .014)))
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (radius * 2 + 1, radius * 2 + 1))
     core = cv2.erode(solid, kernel)
     if not core.any():
-        return cutout
+        return Image.fromarray(pixels)
     distance, labels = cv2.distanceTransformWithLabels(
         1 - core, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL,
     )
     edge = (core == 0) & (alpha > 0) & (distance <= radius * 2.5)
     y, x = np.nonzero(edge)
     if not len(y):
-        return cutout
+        return Image.fromarray(pixels)
     nearest_colors = np.zeros((int(labels.max()) + 1, 3), dtype=np.uint8)
     nearest_colors[labels[core != 0]] = pixels[core != 0, :3]
     edge_rgb = pixels[y, x, :3].astype(np.float32)
@@ -559,7 +583,8 @@ def estimate_head_crop(portrait: Image.Image) -> tuple[float, float]:
     window = max(2, round(h * .03))
     for y in range(start, limit - window + 1):
         if all(row and row[2] - row[0] >= head_width * 1.45 for row in rows[y:y + window]):
-            depth = min(.70, max(.23, (y - top) / h * 1.38 + top / h))
+            # Keep some upper chest after the silhouette widens at the shoulders.
+            depth = min(.74, max(.26, (y - top) / h * 1.60 + top / h))
             break
     return center * portrait.width, max(1, depth * portrait.height)
 
@@ -571,10 +596,10 @@ def fit_portrait(
     zoom: float = 1.0,
     shift_x: float = 0.0,
     shift_y: float = 0.0,
-    face_fraction: float = 0.54,
-    face_position: float = 0.48,
+    face_fraction: float = 0.43,
+    face_position: float = 0.43,
 ) -> tuple[Image.Image, tuple[int, int]]:
-    """Center the face, allowing wide shoulders to extend beyond the frame."""
+    """Frame the head, neck and upper shoulders without fitting the whole body."""
     width, height = frame_size
     # Ignore faint segmentation residue when finding the visible subject bounds.
     subject_box = portrait.getchannel("A").point(lambda value: 255 if value > 24 else 0).getbbox()
@@ -586,7 +611,7 @@ def fit_portrait(
         center_x = face_x + face_w / 2 - subject_box[0]
         center_y = face_y + face_h / 2 - subject_box[1]
         target_y = height * face_position
-        scale = min(height * face_fraction / max(1, face_h), width * 0.72 / max(1, face_w))
+        scale = min(height * face_fraction / max(1, face_h), width * 0.63 / max(1, face_w))
         # Use foreground immediately above the face for headroom; an unrelated
         # raised hand or mask speck should not zoom the shot out to the torso.
         top = max(0, int(center_y - face_h * .95))
@@ -646,11 +671,7 @@ def place_portrait(
             portrait_cache.parent.mkdir(parents=True, exist_ok=True)
             portrait.save(portrait_cache, format="PNG")
             metadata_path.write_text(json.dumps({"face": face, "framing_version": PORTRAIT_CACHE_VERSION}))
-    portrait, offset = fit_portrait(
-        portrait, (width, height), face, zoom, shift_x, shift_y,
-        face_fraction=0.54,
-        face_position=0.48,
-    )
+    portrait, offset = fit_portrait(portrait, (width, height), face, zoom, shift_x, shift_y)
 
     fitted = (
         canvas.crop((x1, y1, x2, y2)).convert("RGBA")
