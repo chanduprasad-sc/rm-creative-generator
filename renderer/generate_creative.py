@@ -457,7 +457,7 @@ def remove_portrait_background(source: Image.Image) -> Image.Image:
 
 
 def detect_face_box(source: Image.Image) -> tuple[int, int, int, int] | None:
-    """Find the face before segmentation, without cropping away hair or shoulders."""
+    """Find a frontal or profile face in the upper foreground."""
     try:
         import cv2
         import numpy as np
@@ -466,14 +466,60 @@ def detect_face_box(source: Image.Image) -> tuple[int, int, int, int] | None:
     preview = source.copy()
     preview.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
     rgb = np.asarray(preview.convert("RGB"))
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    detector = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    faces = detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(48, 48))
-    if len(faces) == 0:
+    gray = cv2.equalizeHist(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY))
+    alpha = np.asarray(preview.getchannel("A"))
+    faces = []
+    for model, mirrored in (("frontalface_default", False), ("profileface", False), ("profileface", True)):
+        detector = cv2.CascadeClassifier(cv2.data.haarcascades + f"haarcascade_{model}.xml")
+        if detector.empty():
+            continue
+        view = cv2.flip(gray, 1) if mirrored else gray
+        for x, y, w, h in detector.detectMultiScale(view, scaleFactor=1.08, minNeighbors=5, minSize=(24, 24)):
+            if mirrored:
+                x = preview.width - x - w
+            if np.mean(alpha[y:y+h, x:x+w] > 64) >= 0.55:
+                faces.append((x, y, w, h))
+        if faces and model == "frontalface_default":
+            break
+    if not faces:
         return None
-    face_x, face_y, face_w, face_h = max(faces, key=lambda face: int(face[2]) * int(face[3]))
+    face_x, face_y, face_w, face_h = max(faces, key=lambda f: int(f[2]) * int(f[3]))
     sx, sy = source.width / preview.width, source.height / preview.height
     return (round(face_x * sx), round(face_y * sy), round(face_w * sx), round(face_h * sy))
+
+
+def upper_subject_box(portrait: Image.Image) -> tuple[int, int, int, int]:
+    """Ignore transparent margins and keep the search above the subject's waist."""
+    box = portrait.getchannel("A").point(lambda value: 255 if value > 48 else 0).getbbox()
+    if box is None:
+        return (0, 0, portrait.width, portrait.height)
+    x1, y1, x2, y2 = box
+    return x1, y1, x2, y1 + max(1, round((y2 - y1) * 0.65))
+
+
+def estimate_head_crop(portrait: Image.Image) -> tuple[float, float]:
+    """Estimate horizontal head center and crop depth from the upper silhouette."""
+    # Work on a bounded copy: look for the first sustained widening below the head.
+    alpha = portrait.getchannel("A")
+    alpha.thumbnail((192, 192), Image.Resampling.BOX)
+    w, h = alpha.size
+    rows = [row.getbbox() for row in (alpha.crop((0, y, w, y + 1)).point(
+        lambda v: 255 if v > 80 else 0) for y in range(h))]
+    top = next((y for y, row in enumerate(rows) if row and row[2] - row[0] >= max(1, w * .06)), 0)
+    early = [row for row in rows[top + round(h * .04):top + max(1, round(h * .13))] if row]
+    centers = sorted((row[0] + row[2]) / 2 for row in early)
+    widths = sorted(row[2] - row[0] for row in early)
+    center = centers[len(centers) // 2] / w if centers else .5
+    head_width = widths[len(widths) // 2] if widths else w * .5
+    depth = min(.67, max(.28, 1.15 * portrait.width / portrait.height))
+    start = top + max(1, round(h * .10))
+    limit = min(h, top + round(h * .46))
+    window = max(2, round(h * .03))
+    for y in range(start, limit - window + 1):
+        if all(row and row[2] - row[0] >= head_width * 1.45 for row in rows[y:y + window]):
+            depth = min(.70, max(.23, (y - top) / h * 1.38 + top / h))
+            break
+    return center * portrait.width, max(1, depth * portrait.height)
 
 
 def fit_portrait(
@@ -499,20 +545,20 @@ def fit_portrait(
         center_y = face_y + face_h / 2 - subject_box[1]
         target_y = height * face_position
         scale = min(height * face_fraction / max(1, face_h), width * 0.72 / max(1, face_w))
-        # Keep the top of the visible hair inside the frame with some headroom.
-        if center_y > 0:
-            scale = min(scale, (target_y - height * 0.07) / center_y)
+        # Use foreground immediately above the face for headroom; an unrelated
+        # raised hand or mask speck should not zoom the shot out to the torso.
+        top = max(0, int(center_y - face_h * .95))
+        hair = portrait.getchannel("A").crop((max(0, int(center_x - face_w * .55)), top,
+            min(portrait.width, math.ceil(center_x + face_w * .55)),
+            min(portrait.height, max(top + 1, int(center_y))))).point(lambda v: 255 if v > 64 else 0).getbbox()
+        head_depth = center_y - (top + hair[1] if hair else max(0, center_y - face_h * .75))
+        if head_depth > 0:
+            scale = min(scale, (target_y - height * 0.07) / head_depth)
         scale *= zoom
         offset = (round(width / 2 - center_x * scale), round(target_y - center_y * scale))
     else:
-        # For profiles or undetected faces, center the upper subject rather than
-        # an asymmetric body bounding box, and retain a little space above the head.
-        scale = max(width * 1.12 / portrait.width, height * 1.65 / portrait.height) * zoom
-        head_alpha = portrait.getchannel("A").crop((0, 0, portrait.width, max(1, round(portrait.height * 0.4))))
-        columns = head_alpha.resize((portrait.width, 1), Image.Resampling.BOX)
-        weights = list(columns.getdata())
-        total = sum(weights)
-        center_x = sum((x + 0.5) * weight for x, weight in enumerate(weights)) / total if total else portrait.width / 2
+        center_x, crop_depth = estimate_head_crop(portrait)
+        scale = height * .93 / crop_depth * zoom
         offset = (round(width / 2 - center_x * scale), round(height * 0.07))
     offset = (offset[0] + round(width * shift_x), offset[1] + round(height * shift_y))
     # Render only the visible frame. Large zoom or unusually tall source photos
@@ -541,19 +587,23 @@ def place_portrait(
     x1, y1, x2, y2 = box
     width, height = x2 - x1, y2 - y1
     metadata_path = portrait_cache.with_suffix(".json") if portrait_cache else None
-    if portrait_cache and portrait_cache.is_file() and metadata_path.is_file():
+    metadata = json.loads(metadata_path.read_text()) if metadata_path and metadata_path.is_file() else {}
+    if portrait_cache and portrait_cache.is_file() and metadata.get("framing_version") == 2:
         with Image.open(portrait_cache) as source:
             portrait = source.convert("RGBA")
-        face = json.loads(metadata_path.read_text())["face"]
+        face = metadata["face"]
     else:
         with Image.open(portrait_path) as source:
             portrait = ImageOps.exif_transpose(source).convert("RGBA")
-        face = detect_face_box(portrait)
         portrait = remove_portrait_background(portrait)
+        upper = upper_subject_box(portrait)
+        face = detect_face_box(portrait.crop(upper))
+        if face is not None:
+            face = face[0] + upper[0], face[1] + upper[1], face[2], face[3]
         if portrait_cache:
             portrait_cache.parent.mkdir(parents=True, exist_ok=True)
             portrait.save(portrait_cache, format="PNG")
-            metadata_path.write_text(json.dumps({"face": face}))
+            metadata_path.write_text(json.dumps({"face": face, "framing_version": 2}))
     portrait, offset = fit_portrait(
         portrait, (width, height), face, zoom, shift_x, shift_y,
         face_fraction=0.54,
