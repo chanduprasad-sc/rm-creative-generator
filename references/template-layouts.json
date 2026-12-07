@@ -1,40 +1,23 @@
 {
-  "0–700": {
+  "All runs": {
     "min_runs": 0,
-    "max_runs": 700,
-    "reference_size": [1462, 1696],
-    "template": "hdfc-festive-0-700.png",
-    "photo_box": [159, 763, 632, 1236],
-    "photo_shape": "circle",
-    "photo_background": "template",
-    "clear_boxes": [[650, 872, 1280, 1145]],
-    "name": {"xy": [692, 890], "max_width": 610, "font_size": 60, "font": "display", "color": "#F5C92F", "anchor": "lm", "stroke": 0, "shadow": [2, 6], "shadow_color": "#241040", "max_lines": 2},
-    "metadata": {"start": [692, 980], "bottom": 1168, "max_width": 610, "font_size": 32, "line_height": 50, "color": "#FFFFFF", "font": "bold", "uppercase": true, "order": ["bm", "ch", "sh", "rh", "zh", "branch", "reward_points"]},
-    "optional_metric_clear": {"total_fees": [[900, 1440, 1195, 1505]]},
-    "values": {
-      "total_runs": {"xy": [410, 1383], "max_width": 480, "font_size": 88, "font": "display", "color": "#F5C92F", "stroke": 0},
-      "total_fees": {"xy": [1030, 1383], "max_width": 510, "font_size": 88, "font": "display", "color": "#F5C92F", "stroke": 0}
-    }
-  },
-  "701+": {
-    "min_runs": 701,
     "max_runs": null,
-    "reference_size": [1462, 1696],
-    "template": "hdfc-festive-above-700.png",
-    "photo_box": [106, 640, 591, 1216],
-    "photo_radius": 0,
+    "reference_size": [1000, 1192],
+    "template": "hdfc-year-end-bonanza.png",
+    "photo_box": [79, 391, 370, 686],
+    "photo_radius": 5,
+    "photo_shape": "rectangle",
     "photo_background": "template",
-    "clear_boxes": [[620, 665, 1320, 1045]],
-    "name": {"xy": [654, 758], "max_width": 650, "font_size": 84, "font": "display", "color": "#F5C532", "anchor": "lm", "stroke": 0, "shadow": [3, 9], "shadow_color": "#5B2D0C", "max_lines": 2},
-    "metadata": {"start": [655, 889], "bottom": 1032, "max_width": 655, "font_size": 32, "line_height": 61, "color": "#FFFFFF", "font": "bold", "uppercase": true, "pair_last": ["sh", "rh"], "order": ["branch", "bm", "ch", "zh", "sh", "rh"]},
+    "clear_boxes": [],
+    "fee_format": "raw",
+    "name": {"xy": [75, 770], "max_width": 365, "font_size": 60, "font": "display", "color": "#FFFFFF", "anchor": "lm", "stroke": 0, "shadow": [2, 4], "shadow_color": "#27130F", "max_lines": 2},
+    "metadata": {"start": [75, 884], "bottom": 1070, "max_width": 365, "font_size": 29, "line_height": 61, "color": "#FFFFFF", "font": "bold", "uppercase": true, "order": ["branch", "bm", "ch", "sh", "rh", "zh", "reward_points"]},
     "optional_metric_clear": {
-      "total_fees": [[300, 1440, 580, 1505]],
-      "reward_points": [[860, 1440, 1210, 1505]]
+      "total_fees": [[552, 670, 858, 728], [635, 631, 782, 650]]
     },
     "values": {
-      "total_runs": {"xy": [1080, 1126], "max_width": 285, "font_size": 88, "font": "display", "color": "#FFBD00", "stroke": 0, "shadow": [3, 7], "shadow_color": "#683509"},
-      "total_fees": {"xy": [435, 1387], "max_width": 510, "font_size": 86, "font": "bold", "color": "#D5EDC5", "stroke": 0},
-      "reward_points": {"xy": [1030, 1387], "max_width": 510, "font_size": 86, "font": "bold", "color": "#D5EDC5", "stroke": 0}
+      "total_runs": {"xy": [705, 548], "max_width": 390, "font_size": 175, "font": "run", "color": "#F5CA35", "stroke": 0, "shadow": [3, 11], "shadow_color": "#380605"},
+      "total_fees": {"xy": [710, 778], "max_width": 390, "font_size": 94, "font": "display", "color": "#FFFFFF", "stroke": 0, "shadow": [2, 6], "shadow_color": "#380605"}
     }
   }
 }

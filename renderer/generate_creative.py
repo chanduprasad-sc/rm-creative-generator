@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render an HDFC Festive Bonanza creative from the approved run template."""
+"""Render an HDFC Year End Bonanza creative from the approved template."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ except ImportError as exc:
 SKILL_DIR = Path(__file__).resolve().parent.parent
 LAYOUTS_PATH = SKILL_DIR / "references" / "template-layouts.json"
 ASSETS_DIR = SKILL_DIR / "assets"
-os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/festive-rembg-numba")
+os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/year-end-rembg-numba")
 GRADIENT_PALETTES = {
     "royal-violet": ("#102A68", "#7B2CBF"),
     "teal-midnight": ("#0B6E75", "#081B3A"),
@@ -54,6 +54,7 @@ DISPLAY_FONT_CANDIDATES = (
     *BOLD_FONT_CANDIDATES,
 )
 RUN_FONT_CANDIDATES = (
+    ASSETS_DIR / "fonts" / "Lato-BlackItalic.ttf",
     Path("/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf"),
     Path("/System/Library/Fonts/Supplemental/Arial Black.ttf"),
     Path("/usr/share/fonts/opentype/urw-base35/NimbusSansNarrow-BoldOblique.otf"),
@@ -100,6 +101,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--portrait-zoom", type=float, default=1.0)
     parser.add_argument("--portrait-x", type=float, default=0.0, help="Horizontal shift as a fraction of the photo frame")
     parser.add_argument("--portrait-y", type=float, default=0.0, help="Vertical shift as a fraction of the photo frame")
+    parser.add_argument("--portrait-cache", type=Path, help="Session-local prepared cutout and face metadata for quick reframing")
     parser.add_argument(
         "--gradient",
         choices=sorted(GRADIENT_PALETTES),
@@ -276,9 +278,15 @@ def draw_rm_name(draw: ImageDraw.ImageDraw, name: str, spec: dict) -> None:
             widths.append(box[2] - box[0])
         candidates.append((max(widths), first, second))
     _, first, second = min(candidates, key=lambda item: item[0])
-    line_gap = max(42, round(start_size * 1.04))
+    # Both lines must keep the same weight and size, even for very long names.
+    shared_size = min(
+        fit_font(draw, line, max_width, start_size, int(spec.get("stroke", 1)), spec.get("font", "display")).size
+        for line in (first, second)
+    )
+    line_gap = max(18, round(shared_size * 1.04))
     first_spec = dict(spec)
     second_spec = dict(spec)
+    first_spec["font_size"] = second_spec["font_size"] = shared_size
     first_spec["xy"] = [int(spec["xy"][0]), int(spec["xy"][1]) - line_gap // 2]
     second_spec["xy"] = [int(spec["xy"][0]), int(spec["xy"][1]) + line_gap // 2]
     draw_fitted(draw, first, first_spec)
@@ -462,8 +470,8 @@ def fit_portrait(
     zoom: float = 1.0,
     shift_x: float = 0.0,
     shift_y: float = 0.0,
-    face_fraction: float = 0.48,
-    face_position: float = 0.46,
+    face_fraction: float = 0.54,
+    face_position: float = 0.48,
 ) -> tuple[Image.Image, tuple[int, int]]:
     """Center the face, allowing wide shoulders to extend beyond the frame."""
     width, height = frame_size
@@ -477,7 +485,7 @@ def fit_portrait(
         center_x = face_x + face_w / 2 - subject_box[0]
         center_y = face_y + face_h / 2 - subject_box[1]
         target_y = height * face_position
-        scale = min(height * face_fraction / max(1, face_h), width * 0.66 / max(1, face_w))
+        scale = min(height * face_fraction / max(1, face_h), width * 0.72 / max(1, face_w))
         # Keep the top of the visible hair inside the frame with some headroom.
         if center_y > 0:
             scale = min(scale, (target_y - height * 0.07) / center_y)
@@ -486,7 +494,7 @@ def fit_portrait(
     else:
         # For profiles or undetected faces, center the upper subject rather than
         # an asymmetric body bounding box, and retain a little space above the head.
-        scale = max(width * 0.98 / portrait.width, height * 1.30 / portrait.height) * zoom
+        scale = max(width * 1.12 / portrait.width, height * 1.65 / portrait.height) * zoom
         head_alpha = portrait.getchannel("A").crop((0, 0, portrait.width, max(1, round(portrait.height * 0.4))))
         columns = head_alpha.resize((portrait.width, 1), Image.Resampling.BOX)
         weights = list(columns.getdata())
@@ -494,11 +502,14 @@ def fit_portrait(
         center_x = sum((x + 0.5) * weight for x, weight in enumerate(weights)) / total if total else portrait.width / 2
         offset = (round(width / 2 - center_x * scale), round(height * 0.07))
     offset = (offset[0] + round(width * shift_x), offset[1] + round(height * shift_y))
-    portrait = portrait.resize(
-        (max(1, round(portrait.width * scale)), max(1, round(portrait.height * scale))),
-        Image.Resampling.LANCZOS,
+    # Render only the visible frame. Large zoom or unusually tall source photos
+    # must not allocate a huge intermediate resized portrait.
+    visible = portrait.transform(
+        (width, height), Image.Transform.AFFINE,
+        (1 / scale, 0, -offset[0] / scale, 0, 1 / scale, -offset[1] / scale),
+        resample=Image.Resampling.BICUBIC,
     )
-    return portrait, offset
+    return visible, (0, 0)
 
 
 def place_portrait(
@@ -512,17 +523,28 @@ def place_portrait(
     zoom: float = 1.0,
     shift_x: float = 0.0,
     shift_y: float = 0.0,
+    portrait_cache: Path | None = None,
 ) -> None:
     x1, y1, x2, y2 = box
     width, height = x2 - x1, y2 - y1
-    with Image.open(portrait_path) as source:
-        portrait = ImageOps.exif_transpose(source).convert("RGBA")
-    face = detect_face_box(portrait)
-    portrait = remove_portrait_background(portrait)
+    metadata_path = portrait_cache.with_suffix(".json") if portrait_cache else None
+    if portrait_cache and portrait_cache.is_file() and metadata_path.is_file():
+        with Image.open(portrait_cache) as source:
+            portrait = source.convert("RGBA")
+        face = json.loads(metadata_path.read_text())["face"]
+    else:
+        with Image.open(portrait_path) as source:
+            portrait = ImageOps.exif_transpose(source).convert("RGBA")
+        face = detect_face_box(portrait)
+        portrait = remove_portrait_background(portrait)
+        if portrait_cache:
+            portrait_cache.parent.mkdir(parents=True, exist_ok=True)
+            portrait.save(portrait_cache, format="PNG")
+            metadata_path.write_text(json.dumps({"face": face}))
     portrait, offset = fit_portrait(
         portrait, (width, height), face, zoom, shift_x, shift_y,
-        face_fraction=0.48 if shape == "circle" else 0.44,
-        face_position=0.46 if shape == "circle" else 0.44,
+        face_fraction=0.54,
+        face_position=0.48,
     )
 
     fitted = (
@@ -547,13 +569,13 @@ def place_portrait(
 
 def automatic_output(directory: Path, name: str, runs: int) -> Path:
     safe_name = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "rm"
-    return directory / f"hdfc-festive-bonanza-{safe_name}-{runs}-runs.png"
+    return directory / f"hdfc-year-end-bonanza-{safe_name}-{runs}-runs.png"
 
 
 def main() -> int:
     args = parse_args()
-    if not 0.7 <= args.portrait_zoom <= 1.8 or not -0.3 <= args.portrait_x <= 0.3 or not -0.3 <= args.portrait_y <= 0.3:
-        raise ValueError("Portrait zoom must be 0.7–1.8; position offsets must be -0.3–0.3")
+    if not 0.25 <= args.portrait_zoom <= 4.0 or not -1.5 <= args.portrait_x <= 1.5 or not -1.5 <= args.portrait_y <= 1.5:
+        raise ValueError("Portrait zoom must be 0.25–4.0; position offsets must be -1.5–1.5")
     if not args.image.is_file():
         raise ValueError(f"RM image does not exist: {args.image}")
     rm_name = args.rm_name.strip()
@@ -580,6 +602,7 @@ def main() -> int:
         args.portrait_zoom,
         args.portrait_x,
         args.portrait_y,
+        args.portrait_cache,
     )
 
     supplied = {
@@ -610,7 +633,7 @@ def main() -> int:
         if spec is None:
             unsupported.append(key)
             continue
-        if key == "total_fees":
+        if key == "total_fees" and layout.get("fee_format") != "raw":
             value = normalize_fee_value(value)
         display_value = f"{spec.get('prefix', '')}{value}"
         draw_fitted(draw, display_value, spec)
@@ -627,7 +650,7 @@ def main() -> int:
         "slab": slab,
         "template": str(template_path),
         "gradient": gradient_name if layout.get("photo_background") != "template" else None,
-        "contest": "HDFC Festive Bonanza",
+        "contest": "HDFC Year End Bonanza",
         "background_removed": True,
         "rendered_fields": rendered,
         "unsupported_fields": unsupported,

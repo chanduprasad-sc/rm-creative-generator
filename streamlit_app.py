@@ -68,30 +68,7 @@ def clean_value(value: Any) -> str | None:
     return cleaned or None
 
 
-def token_rates(model: str, input_tokens: int = 0) -> tuple[float, float] | None:
-    """Return standard Claude API input/output USD rates per million tokens."""
-    normalized = model.lower()
-    if "haiku-5-5" in normalized:
-        return (0.10, 0.50) if input_tokens <= 100_000 else (0.50, 2.50)
-    if "sonnet-5" in normalized:
-        return 2.0, 10.0
-    if "sonnet" in normalized:
-        return 3.0, 15.0
-    if "haiku-4-5" in normalized:
-        return 1.0, 5.0
-    return None
-
-
-def estimate_run_cost(model: str, input_tokens: int, output_tokens: int, usd_to_inr: float) -> dict[str, float] | None:
-    """Estimate this generation's API cost from the tokens returned by Claude."""
-    rates = token_rates(model, input_tokens)
-    if rates is None:
-        return None
-    usd = (input_tokens * rates[0] + output_tokens * rates[1]) / 1_000_000
-    return {"usd": usd, "inr": usd * usd_to_inr}
-
-
-def extract_with_claude(details_text: str) -> tuple[dict[str, Any], dict[str, int]]:
+def extract_with_claude(details_text: str) -> dict[str, Any]:
     api_key = secret("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not api_key:
         raise CreativeError("ANTHROPIC_API_KEY has not been added to the app's Streamlit secrets.")
@@ -162,14 +139,10 @@ def extract_with_claude(details_text: str) -> tuple[dict[str, Any], dict[str, in
         "ftd_runs": clean_value(data.get("ftd_runs")),
         "ftd_subscription": clean_value(data.get("ftd_subscription")),
     }
-    usage = body.get("usage", {})
-    return approved, {
-        "input_tokens": int(usage.get("input_tokens", 0)),
-        "output_tokens": int(usage.get("output_tokens", 0)),
-    }
+    return approved
 
 
-def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None) -> dict[str, Any]:
+def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None, portrait_cache: Path | None = None) -> dict[str, Any]:
     command = [
         sys.executable,
         str(RENDERER),
@@ -199,9 +172,11 @@ def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path
             command.extend([flag, str(details[key])])
     for key, flag in {"zoom": "--portrait-zoom", "x": "--portrait-x", "y": "--portrait-y"}.items():
         command.extend([flag, str((framing or {}).get(key, 1.0 if key == "zoom" else 0.0))])
+    if portrait_cache is not None:
+        command.extend(["--portrait-cache", str(portrait_cache)])
 
     environment = os.environ.copy()
-    environment.setdefault("NUMBA_CACHE_DIR", "/tmp/festive-rembg-numba")
+    environment.setdefault("NUMBA_CACHE_DIR", "/tmp/year-end-rembg-numba")
     try:
         result = subprocess.run(
             command,
@@ -227,33 +202,55 @@ def generate(photo_bytes: bytes, suffix: str, details_text: str, framing: dict[s
         photo_path = temp_dir / f"portrait{suffix}"
         output_path = temp_dir / "creative.png"
         photo_path.write_bytes(photo_bytes)
-        details, usage = extract_with_claude(details_text)
-        summary = render_creative(photo_path, details, output_path, framing)
+        normalized_text = details_text.strip()
+        model = secret("CLAUDE_MODEL", "claude-haiku-4-5-20251001")
+        cached = st.session_state.get("parsed_details", {})
+        if cached.get("text") == normalized_text and cached.get("model") == model:
+            details = cached["details"]
+        else:
+            details = extract_with_claude(normalized_text)
+            st.session_state["parsed_details"] = {"text": normalized_text, "model": model, "details": details}
+        portrait_cache = temp_dir / "cutout.png"
+        previous = st.session_state.get("result", {})
+        if previous.get("source_photo") == photo_bytes and previous.get("cutout"):
+            portrait_cache.write_bytes(previous["cutout"])
+            portrait_cache.with_suffix(".json").write_text(previous["cutout_metadata"])
+        summary = render_creative(photo_path, details, output_path, framing, portrait_cache)
         return {
             "image": output_path.read_bytes(),
             "details": details,
-            "usage": usage,
-            "model": secret("CLAUDE_MODEL", "claude-haiku-4-5-20251001"),
             "slab": summary.get("slab"),
             "gradient": summary.get("gradient"),
             "unsupported_fields": summary.get("unsupported_fields", []),
             "source_photo": photo_bytes,
             "source_suffix": suffix,
+            "cutout": portrait_cache.read_bytes(),
+            "cutout_metadata": portrait_cache.with_suffix(".json").read_text(),
+            "contest": "HDFC Year End Bonanza",
         }
 
 
-st.set_page_config(page_title="HDFC Festive Bonanza", page_icon="🏆", layout="centered")
+st.set_page_config(page_title="HDFC Year End Bonanza", page_icon="🏆", layout="centered")
 
-st.title("HDFC — Festive Bonanza")
+st.title("HDFC — Year End Bonanza")
 st.caption("Upload an RM portrait and paste the performance details. Only supplied fields appear on the poster.")
-st.caption("Templates: 0–700 runs (purple) · Above 700 runs (brown).")
+if st.session_state.get("result", {}).get("contest") != "HDFC Year End Bonanza":
+    st.session_state.pop("result", None)
 
-with st.expander("Adjust photo framing"):
-    st.caption("Use a closer head-and-shoulders crop. You can adjust an existing result without another Claude call.")
-    portrait_zoom = st.slider("Photo zoom", 0.7, 1.8, 1.0, 0.05)
-    portrait_x = st.slider("Move left / right", -30, 30, 0, 1)
-    portrait_y = st.slider("Move up / down", -30, 30, 0, 1)
-framing = {"zoom": portrait_zoom, "x": portrait_x / 100, "y": portrait_y / 100}
+def reset_photo_framing() -> None:
+    st.session_state["portrait_zoom"] = 1.0
+    st.session_state["portrait_x"] = 0
+    st.session_state["portrait_y"] = 0
+
+
+st.session_state.setdefault("portrait_zoom", 1.0)
+st.session_state.setdefault("portrait_x", 0)
+st.session_state.setdefault("portrait_y", 0)
+framing = {
+    "zoom": st.session_state["portrait_zoom"],
+    "x": st.session_state["portrait_x"] / 100,
+    "y": st.session_state["portrait_y"] / 100,
+}
 
 with st.form("creative_form"):
     photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"])
@@ -261,14 +258,13 @@ with st.form("creative_form"):
         "Creative details",
         height=190,
         placeholder=(
-            "RM: Meenakshi Sharma\n"
-            "Runs: 1122\n"
-            "Total fees: ₹2.99 L\n"
-            "Reward points: 5,000\n"
-            "BM: Sunil Sadarvarte\n"
-            "SH: Krupa Shah\n"
-            "RH: Amit Agarwal\n"
-            "Branch: Thane 2"
+            "RM: Prateek Kulkarni\n"
+            "Runs: 100\n"
+            "Total fees: 100000\n"
+            "Branch: Pimpri Town\n"
+            "BM: Aakash Borse\n"
+            "CH: Sidheshwar Kale\n"
+            "RH: Rohit Rakibe"
         ),
     )
     submitted = st.form_submit_button("Generate creative", type="primary", use_container_width=True)
@@ -295,63 +291,43 @@ if submitted:
                 st.error(f"Unexpected error: {exc}")
 
 result = st.session_state.get("result")
-if result and result.get("source_photo"):
-    if st.button("Apply photo framing — no extra AI cost"):
+if result:
+    preview = st.empty()
+    with st.expander("Adjust photo", expanded=True):
+        st.slider("Zoom", 0.25, 4.0, step=0.05, format="%.2f×", key="portrait_zoom")
+        st.slider("Move left / right", -150, 150, step=1, key="portrait_x")
+        st.slider("Move up / down", -150, 150, step=1, key="portrait_y")
+        framing = {"zoom": st.session_state["portrait_zoom"], "x": st.session_state["portrait_x"] / 100, "y": st.session_state["portrait_y"] / 100}
+        controls = st.columns(2)
+        apply_framing = controls[0].button("Update photo", type="primary", use_container_width=True)
+        reset_framing = controls[1].button("Reset framing", on_click=reset_photo_framing, use_container_width=True)
+    if (apply_framing or reset_framing) and result.get("source_photo"):
         try:
             with st.spinner("Updating photo framing…"), tempfile.TemporaryDirectory(prefix="rm-reframe-") as temp_name:
                 temp_dir = Path(temp_name)
                 photo_path = temp_dir / f"portrait{result['source_suffix']}"
                 photo_path.write_bytes(result["source_photo"])
                 output_path = temp_dir / "creative.png"
-                render_creative(photo_path, result["details"], output_path, framing)
+                portrait_cache = temp_dir / "cutout.png"
+                if result.get("cutout"):
+                    portrait_cache.write_bytes(result["cutout"])
+                    portrait_cache.with_suffix(".json").write_text(result["cutout_metadata"])
+                summary = render_creative(photo_path, result["details"], output_path, framing, portrait_cache)
                 result["image"] = output_path.read_bytes()
-                result["reframed"] = True
+                result["cutout"] = portrait_cache.read_bytes()
+                result["cutout_metadata"] = portrait_cache.with_suffix(".json").read_text()
+                result["unsupported_fields"] = summary.get("unsupported_fields", [])
         except CreativeError as exc:
             st.error(str(exc))
-if result:
-    st.success(f"Creative ready — runs slab: {result.get('slab') or 'selected'}")
-    input_tokens = result["usage"]["input_tokens"]
-    output_tokens = result["usage"]["output_tokens"]
-    model = result.get("model", "")
-    token_columns = st.columns(3)
-    token_columns[0].metric("Input tokens", f"{input_tokens:,}")
-    token_columns[1].metric("Output tokens", f"{output_tokens:,}")
-    token_columns[2].metric("Total tokens", f"{input_tokens + output_tokens:,}")
-    try:
-        usd_to_inr = float(secret("USD_TO_INR", "95.00"))
-        if not 0 < usd_to_inr < float("inf"):
-            raise ValueError("Invalid exchange rate")
-    except ValueError:
-        usd_to_inr = 95.00
-        st.warning("USD_TO_INR must be a positive number. Using ₹95.00 per USD for this estimate.")
-    cost = estimate_run_cost(model, input_tokens, output_tokens, usd_to_inr)
-    if cost is not None:
-        cost_columns = st.columns(2)
-        cost_columns[0].metric("Estimated API cost · USD", f"${cost['usd']:.6f}")
-        cost_columns[1].metric("Estimated API cost · INR", f"₹{cost['inr']:.4f}")
-        st.caption(
-            f"This generation · {model} · Conversion: $1 = ₹{usd_to_inr:.2f} (configured estimate, not a live rate). "
-            "API cost only; excludes taxes, card conversion fees and hosting."
-        )
-        if result.get("reframed"):
-            st.caption("Photo framing updated without another Claude call. The cost above is for the original details extraction.")
-    else:
-        st.info(f"Token usage is shown, but pricing has not been configured for {model}.")
-    st.image(result["image"], use_container_width=True)
+    preview.image(result["image"], use_container_width=True)
     safe_name = re.sub(r"[^a-z0-9]+", "-", result["details"]["rm_name"].lower()).strip("-") or "rm"
     st.download_button(
         "Download PNG",
         data=result["image"],
-        file_name=f"hdfc-festive-bonanza-{safe_name}-{result['details']['total_runs']}-runs.png",
+        file_name=f"hdfc-year-end-bonanza-{safe_name}-{result['details']['total_runs']}-runs.png",
         mime="image/png",
         type="primary",
         use_container_width=True,
     )
     if result.get("unsupported_fields"):
         st.info("These supplied fields do not have a place in this template: " + ", ".join(result["unsupported_fields"]))
-    with st.expander("Detected details and Claude usage"):
-        st.json(result["details"])
-        st.write(f"Model: `{model}`")
-        rates = token_rates(model, input_tokens)
-        if rates:
-            st.caption(f"Rates per million tokens: ${rates[0]:g} input · ${rates[1]:g} output.")
