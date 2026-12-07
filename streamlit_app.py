@@ -9,12 +9,14 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
 import requests
 import streamlit as st
 from streamlit.components.v1 import html as component_html
+from usage_tracking import record_event
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -383,6 +385,19 @@ st.set_page_config(page_title="RM Creative Generator", page_icon="🏆", layout=
 
 st.title("RM Creative Generator")
 broker = st.selectbox("Choose broker", ["HDFC", "SMC"], key="selected_broker")
+def track_usage(**fields):
+    return record_event(st.session_state,
+        secret("USAGE_WEBHOOK_URL") or os.environ.get("USAGE_WEBHOOK_URL", ""),
+        secret("USAGE_WEBHOOK_SECRET") or os.environ.get("USAGE_WEBHOOK_SECRET", ""),
+        broker=broker, **fields)
+
+st.caption("Usage counts are logged privately when enabled. Photos and pasted details are not logged.")
+with st.expander("Your name (optional, for usage reporting)"):
+    st.text_input("Operator name", key="usage_operator", max_chars=80,
+                  help="Self-reported, not verified. Leave blank to appear as an anonymous session.")
+if not st.session_state.get("usage_visit_recorded"):
+    track_usage(action="visit")
+    st.session_state["usage_visit_recorded"] = True
 st.header(CONTESTS[broker])
 st.caption("Paste the details below. Add an RM photo only if you want an image.")
 if st.session_state.get("result", {}).get("broker", "HDFC") != broker:
@@ -436,6 +451,9 @@ with st.form(f"creative_form_{broker}"):
     submitted = st.form_submit_button("Generate selected outputs", type="primary", use_container_width=True)
 
 if submitted:
+    usage_started = time.monotonic()
+    usage_status, usage_error = "failure", "validation"
+    usage_images = usage_captions = 0
     if not want_image and not want_caption:
         st.error("Select at least one output: image or caption.")
     elif want_image and photo is None:
@@ -453,10 +471,17 @@ if submitted:
             try:
                 with st.spinner("Generating your selected outputs…"):
                     st.session_state["result"] = generate(photo_bytes, suffix, details_text, framing, broker, want_image, want_caption)
+                    usage_status, usage_error = "success", ""
+                    usage_images = int(bool(st.session_state["result"].get("image")))
+                    usage_captions = int(bool(st.session_state["result"].get("caption")))
             except CreativeError as exc:
+                usage_error = "generation_error"
                 st.error(str(exc))
             except Exception as exc:
+                usage_error = "unexpected_error"
                 st.error(f"Unexpected error: {exc}")
+    track_usage(status=usage_status, images=usage_images, captions=usage_captions,
+                error_code=usage_error, duration_ms=(time.monotonic() - usage_started) * 1000)
 
 result = st.session_state.get("result")
 if result and want_image and result.get("image"):
