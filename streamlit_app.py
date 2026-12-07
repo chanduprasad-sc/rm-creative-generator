@@ -71,6 +71,62 @@ def clean_value(value: Any) -> str | None:
     return cleaned or None
 
 
+def caption_number(value: Any) -> str | None:
+    """Group numeric values for readability without changing their amount or unit."""
+    text = clean_value(value)
+    if text is None:
+        return None
+    number = re.fullmatch(r"([₹$]?\s*)(\d[\d,]*)(\.\d+)?", text)
+    if not number:
+        return text
+    digits = number[2].replace(",", "")
+    if len(digits) > 3:
+        head, tail = digits[:-3], digits[-3:]
+        groups = []
+        while head:
+            groups.insert(0, head[-2:])
+            head = head[:-2]
+        digits = ",".join([*groups, tail])
+    return f"{number[1]}{digits}{number[3] or ''}"
+
+
+def build_whatsapp_caption(details: dict[str, Any], broker: str) -> str:
+    """Build a factual, WhatsApp-formatted caption without another AI request."""
+    if broker not in CONTESTS:
+        raise ValueError("Unsupported broker for caption")
+    title = "Year End Bonanza" if broker == "HDFC" else "Rain of Rewards"
+    name = clean_value(details["rm_name"])
+    branch = clean_value(details.get("branch"))
+    greeting = f"Congratulations to *{name}*"
+    if branch:
+        greeting += f" from *{branch}*"
+    greeting += "! 👏"
+    sections = [f"*{title} — {broker}* 🏆✨", greeting]
+    achievements = []
+    runs = caption_number(details.get("total_runs"))
+    fees = caption_number(details.get("total_fees"))
+    rewards = caption_number(details.get("reward_points"))
+    if broker == "HDFC" and runs is not None:
+        achievements.append(f"🏏 Total runs: *{runs}*")
+    if fees is not None:
+        achievements.append(f"💰 Subscription fees: *{fees}*")
+    if rewards is not None:
+        achievements.append(f"🎁 Reward points: *{rewards}*")
+    if achievements:
+        sections.append("\n".join(achievements))
+    roles = ("bm", "ch", "sh", "rh", "zh") if broker == "HDFC" else ("bm", "am", "zm")
+    team = []
+    for role in roles:
+        value = clean_value(details.get(role))
+        if value is not None:
+            team.append(f"{role.upper()}: *{value}*")
+    if team:
+        sections.append("\n".join(team))
+    sections.append("Fantastic effort—keep the momentum going! 🚀")
+    sections.append("#BasketYearEndBonanza" if broker == "HDFC" else "#RainOfRewards #SMC")
+    return "\n\n".join(sections)
+
+
 def extract_with_claude(details_text: str, broker: str = "HDFC") -> dict[str, Any]:
     api_key = secret("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not api_key:
@@ -243,6 +299,7 @@ def generate(photo_bytes: bytes, suffix: str, details_text: str, framing: dict[s
             "cutout_metadata": portrait_cache.with_suffix(".json").read_text(),
             "contest": CONTESTS[broker],
             "broker": broker,
+            "caption": build_whatsapp_caption(details, broker),
         }
 
 
@@ -357,5 +414,11 @@ if result:
         type="primary",
         use_container_width=True,
     )
+    # Rebuild from this result's details, including results created before captions
+    # were added. Framing changes never call the language model or change the facts.
+    result["caption"] = build_whatsapp_caption(result["details"], result.get("broker", broker))
+    st.subheader("WhatsApp caption")
+    st.caption("Use the copy icon at the top-right of the caption, then paste it into WhatsApp with your image.")
+    st.code(result["caption"], language=None, wrap_lines=True)
     if result.get("unsupported_fields"):
         st.info("These supplied fields do not have a place in this template: " + ", ".join(result["unsupported_fields"]))
