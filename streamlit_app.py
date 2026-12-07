@@ -14,6 +14,7 @@ from typing import Any
 
 import requests
 import streamlit as st
+from streamlit.components.v1 import html as component_html
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -106,7 +107,7 @@ def build_whatsapp_caption(details: dict[str, Any], broker: str) -> str:
     runs = caption_number(details.get("total_runs"))
     fees = caption_number(details.get("total_fees"))
     rewards = caption_number(details.get("reward_points"))
-    if broker == "HDFC" and runs is not None:
+    if runs is not None:
         achievements.append(f"🏏 Total runs: *{runs}*")
     if fees is not None:
         achievements.append(f"💰 Subscription fees: *{fees}*")
@@ -114,7 +115,14 @@ def build_whatsapp_caption(details: dict[str, Any], broker: str) -> str:
         achievements.append(f"🎁 Reward points: *{rewards}*")
     if achievements:
         sections.append("\n".join(achievements))
-    roles = ("bm", "ch", "sh", "rh", "zh") if broker == "HDFC" else ("bm", "am", "zm")
+    ftd = []
+    for key, label in (("ftd_runs", "FTD runs"), ("ftd_subscription", "FTD subscription")):
+        value = caption_number(details.get(key))
+        if value is not None:
+            ftd.append(f"📊 {label}: *{value}*")
+    if ftd:
+        sections.append("\n".join(ftd))
+    roles = ("bm", "ch", "sh", "rh", "zh", "am", "zm") if broker == "HDFC" else ("bm", "am", "zm", "ch", "sh", "rh", "zh")
     team = []
     for role in roles:
         value = clean_value(details.get(role))
@@ -127,7 +135,60 @@ def build_whatsapp_caption(details: dict[str, Any], broker: str) -> str:
     return "\n\n".join(sections)
 
 
-def extract_with_claude(details_text: str, broker: str = "HDFC") -> dict[str, Any]:
+def render_copy_caption(caption: str) -> None:
+    """A prominent clipboard control; copying happens locally in the browser."""
+    # Keep caption contents out of HTML/script syntax, including literal </script>.
+    serialized = json.dumps(caption, ensure_ascii=True).replace("<", "\\u003c")
+    component_html("""
+    <style>
+      body { margin:0; font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+      button { width:100%; min-height:52px; padding:12px 20px; border:0; border-radius:10px;
+        background:#F3B532; color:#21180A; font-size:18px; font-weight:700; cursor:pointer;
+        display:flex; align-items:center; justify-content:center; gap:10px; }
+      button:hover { background:#FFCA58; }
+      button:focus-visible { outline:3px solid #388BFD; outline-offset:-3px; }
+      button.copied { background:#89D9A5; }
+      #status { margin:8px 0 0; font-size:13px; line-height:18px; color:#8190A5; }
+    </style>
+    <button type="button" id="copy-caption" aria-label="Copy WhatsApp caption to clipboard">
+      <span aria-hidden="true">📋</span> Copy caption
+    </button>
+    <p id="status" role="status" aria-live="polite"></p>
+    <script>
+    const caption = """ + serialized + """;
+    const button = document.getElementById('copy-caption');
+    const status = document.getElementById('status');
+    button.addEventListener('click', async () => {
+      let copied = false;
+      // The synchronous selection fallback also works in many embedded browsers
+      // where iframe policies block the newer Clipboard API.
+      const field = document.createElement('textarea');
+      field.value = caption;
+      field.setAttribute('readonly', '');
+      field.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;';
+      document.body.appendChild(field);
+      field.focus();
+      field.select();
+      field.setSelectionRange(0, field.value.length);
+      try { copied = document.execCommand('copy'); } catch (_) {}
+      field.remove();
+      if (!copied && navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(caption); copied = true; } catch (_) {}
+      }
+      if (copied) {
+        button.textContent = '✓ Caption copied';
+        button.classList.add('copied');
+        status.textContent = 'Ready to paste into WhatsApp.';
+      } else {
+        status.textContent = 'Your browser blocked copying. Use the copy icon in the caption below, or select its text and copy.';
+      }
+      button.focus();
+    });
+    </script>
+    """, height=108, scrolling=False)
+
+
+def extract_with_claude(details_text: str, broker: str = "HDFC", require_runs: bool = True) -> dict[str, Any]:
     api_key = secret("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not api_key:
         raise CreativeError("ANTHROPIC_API_KEY has not been added to the app's Streamlit secrets.")
@@ -142,8 +203,9 @@ def extract_with_claude(details_text: str, broker: str = "HDFC") -> dict[str, An
             "ZH as zonal head, RH as regional head, SH as state head, AM as area manager, and ZM as "
             "zonal manager. Never substitute AM or ZM for CH, RH or ZH. Treat runs as total_runs "
             "unless explicitly labelled FTD runs. Subs fees and subscription fees mean total_fees. "
-            f"The selected broker is {broker}. Runs are required for HDFC but optional for SMC; "
-            "omit runs if not supplied. Call the supplied tool exactly once."
+            f"The selected broker is {broker}. Extract all supplied approved fields, including FTD "
+            "values and manager roles. Omit runs and other fields if not supplied; never invent them. "
+            "Call the supplied tool exactly once."
         ),
         "messages": [{"role": "user", "content": details_text}],
         "tools": [EXTRACTION_TOOL],
@@ -187,7 +249,7 @@ def extract_with_claude(details_text: str, broker: str = "HDFC") -> dict[str, An
         if not re.fullmatch(r"\d+", cleaned_runs):
             raise CreativeError("Runs must be a non-negative whole number.")
         total_runs = int(cleaned_runs)
-    if broker == "HDFC" and total_runs is None:
+    if require_runs and broker == "HDFC" and total_runs is None:
         raise CreativeError("Please include the total runs for HDFC.")
 
     approved = {
@@ -267,27 +329,43 @@ def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path
         return {"output": str(output_path)}
 
 
-def generate(photo_bytes: bytes, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC") -> dict[str, Any]:
+def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True) -> dict[str, Any]:
+    if not want_image and not want_caption:
+        raise CreativeError("Select at least one output: image or caption.")
+    if want_image and not photo_bytes:
+        raise CreativeError("Please upload an RM photograph to generate an image.")
+    normalized_text = details_text.strip()
+    model = secret("CLAUDE_MODEL", "claude-haiku-4-5-20251001")
+    cached = st.session_state.get("parsed_details", {})
+    if cached.get("text") == normalized_text and cached.get("model") == model and cached.get("broker") == broker:
+        details = cached["details"]
+    else:
+        details = extract_with_claude(normalized_text, broker, require_runs=False)
+        st.session_state["parsed_details"] = {"text": normalized_text, "model": model, "broker": broker, "details": details}
+    if want_image and broker == "HDFC" and details.get("total_runs") is None:
+        raise CreativeError("Please include the total runs to generate an HDFC image.")
+    result = {
+        "image": None,
+        "caption": build_whatsapp_caption(details, broker) if want_caption else None,
+        "details": details,
+        "contest": CONTESTS[broker],
+        "broker": broker,
+        "unsupported_fields": [],
+    }
+    if not want_image:
+        return result
     with tempfile.TemporaryDirectory(prefix="rm-creative-") as temp_name:
         temp_dir = Path(temp_name)
         photo_path = temp_dir / f"portrait{suffix}"
         output_path = temp_dir / "creative.png"
         photo_path.write_bytes(photo_bytes)
-        normalized_text = details_text.strip()
-        model = secret("CLAUDE_MODEL", "claude-haiku-4-5-20251001")
-        cached = st.session_state.get("parsed_details", {})
-        if cached.get("text") == normalized_text and cached.get("model") == model and cached.get("broker") == broker:
-            details = cached["details"]
-        else:
-            details = extract_with_claude(normalized_text, broker)
-            st.session_state["parsed_details"] = {"text": normalized_text, "model": model, "broker": broker, "details": details}
         portrait_cache = temp_dir / "cutout.png"
         previous = st.session_state.get("result", {})
         if previous.get("source_photo") == photo_bytes and previous.get("cutout"):
             portrait_cache.write_bytes(previous["cutout"])
             portrait_cache.with_suffix(".json").write_text(previous["cutout_metadata"])
         summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
-        return {
+        result.update({
             "image": output_path.read_bytes(),
             "details": details,
             "slab": summary.get("slab"),
@@ -297,18 +375,16 @@ def generate(photo_bytes: bytes, suffix: str, details_text: str, framing: dict[s
             "source_suffix": suffix,
             "cutout": portrait_cache.read_bytes(),
             "cutout_metadata": portrait_cache.with_suffix(".json").read_text(),
-            "contest": CONTESTS[broker],
-            "broker": broker,
-            "caption": build_whatsapp_caption(details, broker),
-        }
+        })
+    return result
 
 
 st.set_page_config(page_title="RM Creative Generator", page_icon="🏆", layout="centered")
 
 st.title("RM Creative Generator")
 broker = st.selectbox("Choose broker", ["HDFC", "SMC"], key="selected_broker")
-st.caption(CONTESTS[broker])
-st.caption("Upload an RM portrait and paste the performance details. Only supplied fields appear on the poster.")
+st.header(CONTESTS[broker])
+st.caption("Paste the details below. Add an RM photo only if you want an image.")
 if st.session_state.get("result", {}).get("broker", "HDFC") != broker:
     st.session_state.pop("result", None)
     st.session_state["portrait_zoom"] = 1.0
@@ -330,8 +406,13 @@ framing = {
     "y": st.session_state["portrait_y"] / 100,
 }
 
+st.write("Outputs")
+output_options = st.columns(2)
+want_image = output_options[0].checkbox("Generate image", value=True, key="want_image")
+want_caption = output_options[1].checkbox("Generate caption", value=True, key="want_caption")
+
 with st.form(f"creative_form_{broker}"):
-    photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"])
+    photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"], disabled=not want_image, help="Required only when Generate image is selected.")
     details_text = st.text_area(
         "Creative details",
         height=190,
@@ -352,31 +433,33 @@ with st.form(f"creative_form_{broker}"):
             "Subs fees: 1400"
         ),
     )
-    submitted = st.form_submit_button("Generate creative", type="primary", use_container_width=True)
+    submitted = st.form_submit_button("Generate selected outputs", type="primary", use_container_width=True)
 
 if submitted:
-    if photo is None:
+    if not want_image and not want_caption:
+        st.error("Select at least one output: image or caption.")
+    elif want_image and photo is None:
         st.error("Please upload an RM photograph.")
     elif len(details_text.strip()) < 3:
         st.error("Please enter the RM name and creative details.")
     else:
-        photo_bytes = photo.getvalue()
-        suffix = Path(photo.name).suffix.lower()
-        if suffix not in ALLOWED_SUFFIXES:
+        photo_bytes = photo.getvalue() if want_image and photo is not None else None
+        suffix = Path(photo.name).suffix.lower() if photo_bytes else ".png"
+        if want_image and suffix not in ALLOWED_SUFFIXES:
             st.error("Upload a JPG, PNG, or WEBP photograph.")
-        elif len(photo_bytes) > MAX_UPLOAD_BYTES:
+        elif want_image and len(photo_bytes) > MAX_UPLOAD_BYTES:
             st.error("The photograph must be smaller than 12 MB.")
         else:
             try:
-                with st.spinner("Removing the background and generating the creative…"):
-                    st.session_state["result"] = generate(photo_bytes, suffix, details_text, framing, broker)
+                with st.spinner("Generating your selected outputs…"):
+                    st.session_state["result"] = generate(photo_bytes, suffix, details_text, framing, broker, want_image, want_caption)
             except CreativeError as exc:
                 st.error(str(exc))
             except Exception as exc:
                 st.error(f"Unexpected error: {exc}")
 
 result = st.session_state.get("result")
-if result:
+if result and want_image and result.get("image"):
     preview = st.empty()
     with st.expander("Adjust photo", expanded=True):
         st.slider("Zoom", 0.25, 4.0, step=0.05, format="%.2f×", key="portrait_zoom")
@@ -414,11 +497,12 @@ if result:
         type="primary",
         use_container_width=True,
     )
-    # Rebuild from this result's details, including results created before captions
-    # were added. Framing changes never call the language model or change the facts.
-    result["caption"] = build_whatsapp_caption(result["details"], result.get("broker", broker))
+if result and want_caption and result.get("caption"):
     st.subheader("WhatsApp caption")
-    st.caption("Use the copy icon at the top-right of the caption, then paste it into WhatsApp with your image.")
+    render_copy_caption(result["caption"])
     st.code(result["caption"], language=None, wrap_lines=True)
-    if result.get("unsupported_fields"):
-        st.info("These supplied fields do not have a place in this template: " + ", ".join(result["unsupported_fields"]))
+if result and want_image and result.get("unsupported_fields"):
+    message = "These supplied fields have no place on the image template"
+    if result.get("caption") and want_caption:
+        message += " but are included in the caption"
+    st.info(message + ": " + ", ".join(result["unsupported_fields"]))
