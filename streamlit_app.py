@@ -549,11 +549,13 @@ if result and want_image and result.get("image"):
     filename = (f"hdfc-year-end-bonanza-{safe_name}-{result['details']['total_runs']}-runs.png"
                 if broker == "HDFC" else f"smc-rain-of-rewards-{safe_name}.png")
     share_component = register_component(
-        "share_creative", html='<button type="button">Share image</button><p role="status"></p>',
+        "share_creative", html='<button type="button">Share Image</button><p role="status"></p>',
         css="""button { width:100%; min-height:48px; font:600 1rem system-ui; cursor:pointer;
-          border-radius:0.5rem; border:1px solid var(--st-primary-color); color:var(--st-text-color);
-          background:var(--st-secondary-background-color); }
-          button:hover, button:focus-visible { outline:2px solid var(--st-primary-color); outline-offset:-2px; }
+          border-radius:0.5rem; border:1px solid #0F766E; color:#FFFFFF;
+          background:#0F766E; padding:0.5rem 1rem; }
+          button:hover:not(:disabled) { background:#115E59; }
+          button:active:not(:disabled) { background:#134E4A; }
+          button:focus-visible { outline:2px solid #FFFFFF; outline-offset:-5px; }
           button:disabled { opacity:0.7; cursor:wait; } p { margin:0.35rem 0; font:0.875rem system-ui; }
           p:empty { display:none; }""", js=(APP_DIR / "share_image.js").read_text(encoding="utf-8"),
     )
