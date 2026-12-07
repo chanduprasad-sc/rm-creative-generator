@@ -1,5 +1,7 @@
 {
   "All runs": {
+    "broker": "HDFC",
+    "contest": "HDFC Year End Bonanza",
     "min_runs": 0,
     "max_runs": null,
     "reference_size": [1000, 1192],
@@ -18,6 +20,25 @@
     "values": {
       "total_runs": {"xy": [705, 548], "max_width": 390, "font_size": 175, "font": "run", "color": "#F5CA35", "stroke": 0, "shadow": [3, 11], "shadow_color": "#380605"},
       "total_fees": {"xy": [710, 778], "max_width": 390, "font_size": 94, "font": "display", "color": "#FFFFFF", "stroke": 0, "shadow": [2, 6], "shadow_color": "#380605"}
+    }
+  },
+  "SMC": {
+    "broker": "SMC",
+    "contest": "SMC Rain of Rewards",
+    "min_runs": 0,
+    "max_runs": null,
+    "reference_size": [1086, 1436],
+    "template": "smc-rain-of-rewards.png",
+    "photo_box": [406, 768, 680, 1043],
+    "photo_shape": "circle",
+    "photo_background": "template",
+    "clear_boxes": [],
+    "fee_format": "raw",
+    "name": {"xy": [543, 1108], "max_width": 850, "font_size": 52, "font": "bold", "color": "#EFCA7A", "anchor": "mm", "stroke": 0, "max_lines": 2},
+    "metadata": {"start": [543, 1168], "bottom": 1250, "max_width": 850, "font_size": 25, "line_height": 45, "color": "#FFFFFF", "font": "regular", "uppercase": false, "anchor": "mm", "order": ["bm", "am", "zm", "branch", "reward_points"], "rows": [["bm", "am"], ["zm", "branch"], ["reward_points"]]},
+    "optional_metric_clear": {"total_fees": [[240, 1260, 848, 1375]]},
+    "values": {
+      "total_fees": {"xy": [543, 1318], "max_width": 550, "font_size": 50, "font": "bold", "color": "#E7B64E", "stroke": 0, "prefix": "SUBS FEES: "}
     }
   }
 }

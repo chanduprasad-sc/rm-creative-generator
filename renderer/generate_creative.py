@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render an HDFC Year End Bonanza creative from the approved template."""
+"""Render HDFC Year End Bonanza or SMC Rain of Rewards creatives."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ GRADIENT_PALETTES = {
     "cyan-indigo": ("#087EA4", "#302B8F"),
 }
 REGULAR_FONT_CANDIDATES = (
+    ASSETS_DIR / "fonts" / "Lato-Regular.ttf",
     Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
     Path("/usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf"),
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
@@ -87,8 +88,11 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True, type=Path, help="RM portrait image")
     parser.add_argument("--rm-name", required=True, help="RM name")
-    parser.add_argument("--total-runs", required=True, help="Total runs, optionally comma-separated")
+    parser.add_argument("--broker", choices=["HDFC", "SMC"], default="HDFC")
+    parser.add_argument("--total-runs", help="Required for HDFC; optional for SMC")
     parser.add_argument("--bm")
+    parser.add_argument("--am")
+    parser.add_argument("--zm")
     parser.add_argument("--ch")
     parser.add_argument("--zh")
     parser.add_argument("--sh")
@@ -134,12 +138,14 @@ def normalize_fee_value(raw: str) -> str:
     return re.sub(r"(?<=\d)\s*(?:L|LAC|LACS|LAKHS)$", " LAKH", value)
 
 
-def select_layout(layouts: dict, runs: int) -> tuple[str, dict]:
+def select_layout(layouts: dict, runs: int, broker: str = "HDFC") -> tuple[str, dict]:
     for slab, layout in layouts.items():
+        if layout.get("broker", "HDFC") != broker:
+            continue
         upper = layout["max_runs"]
         if runs >= layout["min_runs"] and (upper is None or runs <= upper):
             return slab, layout
-    raise ValueError(f"no supplied template covers {runs} runs")
+    raise ValueError(f"no supplied {broker} template covers {runs} runs")
 
 
 def scale_layout(layout: dict, size: tuple[int, int]) -> dict:
@@ -337,6 +343,8 @@ def clear_absent_metric_labels(canvas: Image.Image, supplied: dict[str, str], la
 def draw_metadata(draw: ImageDraw.ImageDraw, supplied: dict[str, str], spec: dict) -> list[str]:
     labels = {
         "bm": "BM",
+        "am": "AM",
+        "zm": "ZM",
         "ch": "CH",
         "zh": "ZH",
         "sh": "SH",
@@ -349,10 +357,14 @@ def draw_metadata(draw: ImageDraw.ImageDraw, supplied: dict[str, str], spec: dic
     rendered: list[str] = []
     x, y = spec["start"]
     active = [key for key in spec["order"] if supplied.get(key)]
-    paired = [key for key in spec.get("pair_last", []) if key in active]
-    rows = [[key] for key in active if key not in paired]
-    if paired:
-        rows.append(paired)
+    if spec.get("rows"):
+        rows = [[key for key in row if key in active] for row in spec["rows"]]
+        rows = [row for row in rows if row]
+    else:
+        paired = [key for key in spec.get("pair_last", []) if key in active]
+        rows = [[key] for key in active if key not in paired]
+        if paired:
+            rows.append(paired)
     available_height = max(1, int(spec["bottom"]) - int(y))
     line_height = int(spec["line_height"])
     if len(rows) > 1:
@@ -368,7 +380,7 @@ def draw_metadata(draw: ImageDraw.ImageDraw, supplied: dict[str, str], spec: dic
             "font_size": font_size,
             "font": spec.get("font", "regular"),
             "color": spec.get("color", "#FFFFFF"),
-            "anchor": "lm",
+            "anchor": spec.get("anchor", "lm"),
             "stroke": 0,
         }
         if "reward_points" in row:
@@ -376,8 +388,9 @@ def draw_metadata(draw: ImageDraw.ImageDraw, supplied: dict[str, str], spec: dic
             line_spec["color"] = "#241044"
             line_spec["font"] = "bold"
             padding = max(4, round(font_size * 0.23))
+            left = x - int(spec["max_width"]) // 2 if line_spec["anchor"] == "mm" else x
             draw.rounded_rectangle(
-                (x - padding, y - round(font_size * 0.56), x + int(spec["max_width"]) + padding, y + round(font_size * 0.56)),
+                (left - padding, y - round(font_size * 0.56), left + int(spec["max_width"]) + padding, y + round(font_size * 0.56)),
                 radius=padding,
                 fill="#F5C92F",
             )
@@ -567,8 +580,10 @@ def place_portrait(
     canvas.paste(fitted.convert("RGB"), (x1, y1), mask)
 
 
-def automatic_output(directory: Path, name: str, runs: int) -> Path:
+def automatic_output(directory: Path, name: str, runs: int, broker: str = "HDFC") -> Path:
     safe_name = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "rm"
+    if broker == "SMC":
+        return directory / f"smc-rain-of-rewards-{safe_name}.png"
     return directory / f"hdfc-year-end-bonanza-{safe_name}-{runs}-runs.png"
 
 
@@ -582,9 +597,11 @@ def main() -> int:
     if not rm_name:
         raise ValueError("RM name cannot be blank")
 
-    runs = runs_as_int(args.total_runs)
+    if args.broker == "HDFC" and args.total_runs is None:
+        raise ValueError("Total runs are required for HDFC")
+    runs = runs_as_int(args.total_runs) if args.total_runs is not None else 0
     layouts = json.loads(LAYOUTS_PATH.read_text(encoding="utf-8"))
-    slab, layout = select_layout(layouts, runs)
+    slab, layout = select_layout(layouts, runs, args.broker)
     template_path = ASSETS_DIR / layout["template"]
     canvas = Image.open(template_path).convert("RGB")
     layout = scale_layout(layout, canvas.size)
@@ -606,12 +623,14 @@ def main() -> int:
     )
 
     supplied = {
-        "total_runs": args.total_runs.strip(),
+        "total_runs": args.total_runs.strip() if args.total_runs is not None else None,
         "total_fees": args.total_fees,
         "reward_points": args.reward_points,
         "ftd_runs": args.ftd_runs,
         "ftd_subscription": args.ftd_subscription,
         "bm": args.bm,
+        "am": args.am,
+        "zm": args.zm,
         "ch": args.ch,
         "zh": args.zh,
         "sh": args.sh,
@@ -639,7 +658,8 @@ def main() -> int:
         draw_fitted(draw, display_value, spec)
         rendered.append(key)
 
-    output = args.output or automatic_output(args.output_dir, rm_name, runs)
+    unsupported.extend(key for key in supplied if key not in rendered and key not in unsupported)
+    output = args.output or automatic_output(args.output_dir, rm_name, runs, args.broker)
     output = output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.suffix.lower() != ".png":
@@ -650,7 +670,8 @@ def main() -> int:
         "slab": slab,
         "template": str(template_path),
         "gradient": gradient_name if layout.get("photo_background") != "template" else None,
-        "contest": "HDFC Year End Bonanza",
+        "contest": layout.get("contest", "HDFC Year End Bonanza"),
+        "broker": args.broker,
         "background_removed": True,
         "rendered_fields": rendered,
         "unsupported_fields": unsupported,

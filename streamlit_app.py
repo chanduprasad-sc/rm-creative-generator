@@ -20,6 +20,7 @@ APP_DIR = Path(__file__).resolve().parent
 RENDERER = APP_DIR / "renderer" / "generate_creative.py"
 ALLOWED_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
+CONTESTS = {"HDFC": "HDFC Year End Bonanza", "SMC": "SMC Rain of Rewards"}
 
 EXTRACTION_TOOL = {
     "name": "extract_creative_details",
@@ -31,19 +32,21 @@ EXTRACTION_TOOL = {
         "type": "object",
         "properties": {
             "rm_name": {"type": "string", "description": "Relationship Manager name"},
-            "total_runs": {"type": "integer", "minimum": 0},
+            "total_runs": {"type": ["integer", "null"], "minimum": 0},
             "bm": {"type": ["string", "null"], "description": "Branch Manager name"},
+            "am": {"type": ["string", "null"], "description": "Area Manager name (SMC)"},
+            "zm": {"type": ["string", "null"], "description": "Zonal Manager name (SMC); distinct from ZH"},
             "ch": {"type": ["string", "null"], "description": "Cluster Head name"},
             "zh": {"type": ["string", "null"], "description": "Zonal Head name"},
             "rh": {"type": ["string", "null"], "description": "Regional Head name"},
             "sh": {"type": ["string", "null"], "description": "State Head name"},
             "branch": {"type": ["string", "null"]},
-            "total_fees": {"type": ["string", "null"], "description": "Fees or subscription value"},
+            "total_fees": {"type": ["string", "null"], "description": "Total fees, subs fees, subscription fees or subscription value; retain the supplied amount and units"},
             "reward_points": {"type": ["string", "null"]},
             "ftd_runs": {"type": ["string", "null"]},
             "ftd_subscription": {"type": ["string", "null"]},
         },
-        "required": ["rm_name", "total_runs"],
+        "required": ["rm_name"],
         "additionalProperties": False,
     },
 }
@@ -68,7 +71,7 @@ def clean_value(value: Any) -> str | None:
     return cleaned or None
 
 
-def extract_with_claude(details_text: str) -> dict[str, Any]:
+def extract_with_claude(details_text: str, broker: str = "HDFC") -> dict[str, Any]:
     api_key = secret("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not api_key:
         raise CreativeError("ANTHROPIC_API_KEY has not been added to the app's Streamlit secrets.")
@@ -80,8 +83,11 @@ def extract_with_claude(details_text: str) -> dict[str, Any]:
         "system": (
             "You extract fields for an Indian RM performance poster. Never infer or invent missing "
             "values. Interpret RM as relationship manager, BM as branch manager, CH as cluster head, "
-            "ZH as zonal head, RH as regional head, and SH as state head. Treat runs as total_runs "
-            "unless explicitly labelled FTD runs. Call the supplied tool exactly once."
+            "ZH as zonal head, RH as regional head, SH as state head, AM as area manager, and ZM as "
+            "zonal manager. Never substitute AM or ZM for CH, RH or ZH. Treat runs as total_runs "
+            "unless explicitly labelled FTD runs. Subs fees and subscription fees mean total_fees. "
+            f"The selected broker is {broker}. Runs are required for HDFC but optional for SMC; "
+            "omit runs if not supplied. Call the supplied tool exactly once."
         ),
         "messages": [{"role": "user", "content": details_text}],
         "tools": [EXTRACTION_TOOL],
@@ -118,17 +124,22 @@ def extract_with_claude(details_text: str) -> dict[str, Any]:
     rm_name = clean_value(data.get("rm_name"))
     if not rm_name:
         raise CreativeError("Could not find the RM name in the supplied text.")
-    try:
-        total_runs = int(str(data.get("total_runs", "")).replace(",", ""))
-    except ValueError as exc:
-        raise CreativeError("Could not find a valid runs value.") from exc
-    if total_runs < 0:
-        raise CreativeError("Runs must be a non-negative whole number.")
+    raw_runs = data.get("total_runs")
+    total_runs = None
+    if raw_runs is not None and str(raw_runs).strip():
+        cleaned_runs = str(raw_runs).replace(",", "").strip()
+        if not re.fullmatch(r"\d+", cleaned_runs):
+            raise CreativeError("Runs must be a non-negative whole number.")
+        total_runs = int(cleaned_runs)
+    if broker == "HDFC" and total_runs is None:
+        raise CreativeError("Please include the total runs for HDFC.")
 
     approved = {
         "rm_name": rm_name,
         "total_runs": total_runs,
         "bm": clean_value(data.get("bm")),
+        "am": clean_value(data.get("am")),
+        "zm": clean_value(data.get("zm")),
         "ch": clean_value(data.get("ch")),
         "zh": clean_value(data.get("zh")),
         "rh": clean_value(data.get("rh")),
@@ -142,7 +153,7 @@ def extract_with_claude(details_text: str) -> dict[str, Any]:
     return approved
 
 
-def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None, portrait_cache: Path | None = None) -> dict[str, Any]:
+def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None, portrait_cache: Path | None = None, broker: str = "HDFC") -> dict[str, Any]:
     command = [
         sys.executable,
         str(RENDERER),
@@ -150,13 +161,17 @@ def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path
         str(photo_path),
         "--rm-name",
         details["rm_name"],
-        "--total-runs",
-        str(details["total_runs"]),
+        "--broker",
+        broker,
         "--output",
         str(output_path),
     ]
+    if details.get("total_runs") is not None:
+        command.extend(["--total-runs", str(details["total_runs"])])
     flags = {
         "bm": "--bm",
+        "am": "--am",
+        "zm": "--zm",
         "ch": "--ch",
         "zh": "--zh",
         "rh": "--rh",
@@ -196,7 +211,7 @@ def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path
         return {"output": str(output_path)}
 
 
-def generate(photo_bytes: bytes, suffix: str, details_text: str, framing: dict[str, float] | None = None) -> dict[str, Any]:
+def generate(photo_bytes: bytes, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC") -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="rm-creative-") as temp_name:
         temp_dir = Path(temp_name)
         photo_path = temp_dir / f"portrait{suffix}"
@@ -205,17 +220,17 @@ def generate(photo_bytes: bytes, suffix: str, details_text: str, framing: dict[s
         normalized_text = details_text.strip()
         model = secret("CLAUDE_MODEL", "claude-haiku-4-5-20251001")
         cached = st.session_state.get("parsed_details", {})
-        if cached.get("text") == normalized_text and cached.get("model") == model:
+        if cached.get("text") == normalized_text and cached.get("model") == model and cached.get("broker") == broker:
             details = cached["details"]
         else:
-            details = extract_with_claude(normalized_text)
-            st.session_state["parsed_details"] = {"text": normalized_text, "model": model, "details": details}
+            details = extract_with_claude(normalized_text, broker)
+            st.session_state["parsed_details"] = {"text": normalized_text, "model": model, "broker": broker, "details": details}
         portrait_cache = temp_dir / "cutout.png"
         previous = st.session_state.get("result", {})
         if previous.get("source_photo") == photo_bytes and previous.get("cutout"):
             portrait_cache.write_bytes(previous["cutout"])
             portrait_cache.with_suffix(".json").write_text(previous["cutout_metadata"])
-        summary = render_creative(photo_path, details, output_path, framing, portrait_cache)
+        summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
         return {
             "image": output_path.read_bytes(),
             "details": details,
@@ -226,16 +241,22 @@ def generate(photo_bytes: bytes, suffix: str, details_text: str, framing: dict[s
             "source_suffix": suffix,
             "cutout": portrait_cache.read_bytes(),
             "cutout_metadata": portrait_cache.with_suffix(".json").read_text(),
-            "contest": "HDFC Year End Bonanza",
+            "contest": CONTESTS[broker],
+            "broker": broker,
         }
 
 
-st.set_page_config(page_title="HDFC Year End Bonanza", page_icon="🏆", layout="centered")
+st.set_page_config(page_title="RM Creative Generator", page_icon="🏆", layout="centered")
 
-st.title("HDFC — Year End Bonanza")
+st.title("RM Creative Generator")
+broker = st.selectbox("Choose broker", ["HDFC", "SMC"], key="selected_broker")
+st.caption(CONTESTS[broker])
 st.caption("Upload an RM portrait and paste the performance details. Only supplied fields appear on the poster.")
-if st.session_state.get("result", {}).get("contest") != "HDFC Year End Bonanza":
+if st.session_state.get("result", {}).get("broker", "HDFC") != broker:
     st.session_state.pop("result", None)
+    st.session_state["portrait_zoom"] = 1.0
+    st.session_state["portrait_x"] = 0
+    st.session_state["portrait_y"] = 0
 
 def reset_photo_framing() -> None:
     st.session_state["portrait_zoom"] = 1.0
@@ -252,7 +273,7 @@ framing = {
     "y": st.session_state["portrait_y"] / 100,
 }
 
-with st.form("creative_form"):
+with st.form(f"creative_form_{broker}"):
     photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"])
     details_text = st.text_area(
         "Creative details",
@@ -265,6 +286,13 @@ with st.form("creative_form"):
             "BM: Aakash Borse\n"
             "CH: Sidheshwar Kale\n"
             "RH: Rohit Rakibe"
+        ) if broker == "HDFC" else (
+            "RM: Puspendu Ghosal\n"
+            "BM: Anirban Ganguly\n"
+            "AM: Rana Chatterjee\n"
+            "ZM: Mr. Pulin Behari Das\n"
+            "Branch: WBL - KOL - Poddar Court - 3\n"
+            "Subs fees: 1400"
         ),
     )
     submitted = st.form_submit_button("Generate creative", type="primary", use_container_width=True)
@@ -273,7 +301,7 @@ if submitted:
     if photo is None:
         st.error("Please upload an RM photograph.")
     elif len(details_text.strip()) < 3:
-        st.error("Please enter the RM name and runs.")
+        st.error("Please enter the RM name and creative details.")
     else:
         photo_bytes = photo.getvalue()
         suffix = Path(photo.name).suffix.lower()
@@ -284,7 +312,7 @@ if submitted:
         else:
             try:
                 with st.spinner("Removing the background and generating the creative…"):
-                    st.session_state["result"] = generate(photo_bytes, suffix, details_text, framing)
+                    st.session_state["result"] = generate(photo_bytes, suffix, details_text, framing, broker)
             except CreativeError as exc:
                 st.error(str(exc))
             except Exception as exc:
@@ -312,7 +340,7 @@ if result:
                 if result.get("cutout"):
                     portrait_cache.write_bytes(result["cutout"])
                     portrait_cache.with_suffix(".json").write_text(result["cutout_metadata"])
-                summary = render_creative(photo_path, result["details"], output_path, framing, portrait_cache)
+                summary = render_creative(photo_path, result["details"], output_path, framing, portrait_cache, broker)
                 result["image"] = output_path.read_bytes()
                 result["cutout"] = portrait_cache.read_bytes()
                 result["cutout_metadata"] = portrait_cache.with_suffix(".json").read_text()
@@ -324,7 +352,7 @@ if result:
     st.download_button(
         "Download PNG",
         data=result["image"],
-        file_name=f"hdfc-year-end-bonanza-{safe_name}-{result['details']['total_runs']}-runs.png",
+        file_name=(f"hdfc-year-end-bonanza-{safe_name}-{result['details']['total_runs']}-runs.png" if broker == "HDFC" else f"smc-rain-of-rewards-{safe_name}.png"),
         mime="image/png",
         type="primary",
         use_container_width=True,
