@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -16,7 +17,9 @@ from typing import Any
 import requests
 import streamlit as st
 from streamlit.components.v1 import html as component_html
+from streamlit.components.v2 import component as register_component
 from usage_tracking import record_event
+from claude_usage import summarize_usage
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -24,6 +27,7 @@ RENDERER = APP_DIR / "renderer" / "generate_creative.py"
 ALLOWED_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 CONTESTS = {"HDFC": "HDFC Year End Bonanza", "SMC": "SMC Rain of Rewards"}
+OPERATOR_NAMES = ("Thejus", "Mansi", "Deepak", "Manoj", "Anuj", "Praful", "Twinkle")
 
 EXTRACTION_TOOL = {
     "name": "extract_creative_details",
@@ -236,6 +240,10 @@ def extract_with_claude(details_text: str, broker: str = "HDFC", require_runs: b
         raise CreativeError(f"Claude API error: {message}")
 
     body = response.json()
+    if "usage" in body:
+        st.session_state["last_claude_usage"] = summarize_usage(
+            body.get("model") or model, body["usage"], secret("USD_INR_RATE", "93")
+        )
     tool_blocks = [block for block in body.get("content", []) if block.get("type") == "tool_use"]
     if not tool_blocks:
         raise CreativeError("Claude did not return the required structured details.")
@@ -341,6 +349,7 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
     cached = st.session_state.get("parsed_details", {})
     if cached.get("text") == normalized_text and cached.get("model") == model and cached.get("broker") == broker:
         details = cached["details"]
+        st.session_state["last_usage_reused"] = True
     else:
         details = extract_with_claude(normalized_text, broker, require_runs=False)
         st.session_state["parsed_details"] = {"text": normalized_text, "model": model, "broker": broker, "details": details}
@@ -392,9 +401,12 @@ def track_usage(**fields):
         broker=broker, **fields)
 
 st.caption("Usage counts are logged privately when enabled. Photos and pasted details are not logged.")
-with st.expander("Your name (optional, for usage reporting)"):
-    st.text_input("Operator name", key="usage_operator", max_chars=80,
-                  help="Self-reported, not verified. Leave blank to appear as an anonymous session.")
+operator = st.selectbox("Your name", (*OPERATOR_NAMES, "Write your name"), index=None,
+                        placeholder="Select your name (optional)",
+                        help="For private usage reporting only. Names are self-reported.")
+if operator == "Write your name":
+    operator = st.text_input("Write your name", key="usage_manual_operator", max_chars=80)
+st.session_state["usage_operator"] = (operator or "").strip()
 if not st.session_state.get("usage_visit_recorded"):
     track_usage(action="visit")
     st.session_state["usage_visit_recorded"] = True
@@ -451,6 +463,8 @@ with st.form(f"creative_form_{broker}"):
     submitted = st.form_submit_button("Generate selected outputs", type="primary", use_container_width=True)
 
 if submitted:
+    st.session_state["last_claude_usage"] = None
+    st.session_state["last_usage_reused"] = False
     usage_started = time.monotonic()
     usage_status, usage_error = "failure", "validation"
     usage_images = usage_captions = 0
@@ -514,10 +528,24 @@ if result and want_image and result.get("image"):
             st.error(str(exc))
     preview.image(result["image"], use_container_width=True)
     safe_name = re.sub(r"[^a-z0-9]+", "-", result["details"]["rm_name"].lower()).strip("-") or "rm"
+    filename = (f"hdfc-year-end-bonanza-{safe_name}-{result['details']['total_runs']}-runs.png"
+                if broker == "HDFC" else f"smc-rain-of-rewards-{safe_name}.png")
+    share_component = register_component(
+        "share_creative", html='<button type="button">Share image</button><p role="status"></p>',
+        css="""button { width:100%; min-height:48px; font:600 1rem system-ui; cursor:pointer;
+          border-radius:0.5rem; border:1px solid var(--st-primary-color); color:var(--st-text-color);
+          background:var(--st-secondary-background-color); }
+          button:hover, button:focus-visible { outline:2px solid var(--st-primary-color); outline-offset:-2px; }
+          button:disabled { opacity:0.7; cursor:wait; } p { margin:0.35rem 0; font:0.875rem system-ui; }
+          p:empty { display:none; }""", js=(APP_DIR / "share_image.js").read_text(encoding="utf-8"),
+    )
+    share_component(data={"png": base64.b64encode(result["image"]).decode("ascii"),
+                          "filename": filename, "caption": result.get("caption") if want_caption else None},
+                    key="share_creative")
     st.download_button(
         "Download PNG",
         data=result["image"],
-        file_name=(f"hdfc-year-end-bonanza-{safe_name}-{result['details']['total_runs']}-runs.png" if broker == "HDFC" else f"smc-rain-of-rewards-{safe_name}.png"),
+        file_name=filename,
         mime="image/png",
         type="primary",
         use_container_width=True,
@@ -531,3 +559,18 @@ if result and want_image and result.get("unsupported_fields"):
     if result.get("caption") and want_caption:
         message += " but are included in the caption"
     st.info(message + ": " + ", ".join(result["unsupported_fields"]))
+
+if "last_claude_usage" in st.session_state:
+    with st.expander("Claude usage · latest attempt", expanded=False):
+        usage = st.session_state["last_claude_usage"]
+        if usage is not None:
+            st.write(f"{usage['input'] + usage['output']:,} tokens ({usage['input']:,} input · {usage['output']:,} output)")
+            if usage["cost"] is not None:
+                st.write(f"Estimated cost: ₹{usage['cost']:.4f}")
+                st.caption(f"Using ₹{usage['rate']:g} per USD; excludes taxes and billing adjustments.")
+            else:
+                st.caption("Cost estimate unavailable for this model, request or exchange-rate setting.")
+        elif st.session_state.get("last_usage_reused"):
+            st.write("Reused details: 0 new tokens · ₹0.00")
+        else:
+            st.caption("No token usage was reported for this attempt.")
