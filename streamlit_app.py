@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import re
 import subprocess
@@ -395,10 +396,19 @@ st.set_page_config(page_title="RM Creative Generator", page_icon="🏆", layout=
 st.title("RM Creative Generator")
 broker = st.selectbox("Choose broker", ["HDFC", "SMC"], key="selected_broker")
 def track_usage(**fields):
-    return record_event(st.session_state,
-        secret("USAGE_WEBHOOK_URL") or os.environ.get("USAGE_WEBHOOK_URL", ""),
-        secret("USAGE_WEBHOOK_SECRET") or os.environ.get("USAGE_WEBHOOK_SECRET", ""),
-        broker=broker, **fields)
+    try:
+        return record_event(st.session_state,
+            secret("USAGE_WEBHOOK_URL") or os.environ.get("USAGE_WEBHOOK_URL", ""),
+            secret("USAGE_WEBHOOK_SECRET") or os.environ.get("USAGE_WEBHOOK_SECRET", ""),
+            broker=broker, **fields)
+    except Exception as exc:
+        # Tracking is optional, including during mixed-version deployments.
+        # Keep exception text out of logs: it may contain configuration values.
+        logging.getLogger(__name__).warning(
+            "Usage tracking skipped (%s); upload matching streamlit_app.py and usage_tracking.py",
+            type(exc).__name__,
+        )
+        return False
 
 st.caption("Usage counts are logged privately when enabled. Photos and pasted details are not logged.")
 operator = st.selectbox("Your name", (*OPERATOR_NAMES, "Write your name"), index=None,
