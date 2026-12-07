@@ -425,10 +425,52 @@ def make_gradient(size: tuple[int, int], colors: tuple[str, str]) -> Image.Image
     return Image.alpha_composite(image.convert("RGBA"), glow.filter(ImageFilter.GaussianBlur(28))).convert("RGB")
 
 
+PORTRAIT_CACHE_VERSION = 3
+
+
+def clean_portrait_edges(cutout: Image.Image) -> Image.Image:
+    """Remove pale background spill at the silhouette, not highlights inside it."""
+    import cv2
+    import numpy as np
+
+    cutout = cutout.convert("RGBA")
+    cutout.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+    pixels = np.array(cutout)
+    alpha = pixels[:, :, 3].copy()
+    if int(alpha.min()) >= 250:
+        return cutout
+    solid = (alpha >= 224).astype(np.uint8)
+    x1, y1, x2, y2 = cutout.getchannel("A").getbbox() or (0, 0, 0, 0)
+    radius = min(12, max(2, round(min(x2 - x1, y2 - y1) * .014)))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (radius * 2 + 1, radius * 2 + 1))
+    core = cv2.erode(solid, kernel)
+    if not core.any():
+        return cutout
+    distance, labels = cv2.distanceTransformWithLabels(
+        1 - core, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL,
+    )
+    edge = (core == 0) & (alpha > 0) & (distance <= radius * 2.5)
+    y, x = np.nonzero(edge)
+    if not len(y):
+        return cutout
+    nearest_colors = np.zeros((int(labels.max()) + 1, 3), dtype=np.uint8)
+    nearest_colors[labels[core != 0]] = pixels[core != 0, :3]
+    edge_rgb = pixels[y, x, :3].astype(np.float32)
+    interior = nearest_colors[labels[y, x]].astype(np.float32)
+    # Pale pixels much brighter than the adjacent subject are likely matte spill.
+    # A white garment with white interior remains untouched.
+    lift = edge_rgb.mean(axis=1) - interior.mean(axis=1)
+    pale = edge_rgb.min(axis=1)
+    spill = np.clip((lift - 22) / 66, 0, 1) * np.clip((pale - 110) / 65, 0, 1)
+    pixels[y, x, :3] = np.rint(edge_rgb + (interior - edge_rgb) * spill[:, None]).astype(np.uint8)
+    pixels[y, x, 3] = np.rint(alpha[y, x] * (1 - .55 * spill)).astype(np.uint8)
+    return Image.fromarray(pixels)
+
+
 def remove_portrait_background(source: Image.Image) -> Image.Image:
     alpha = source.getchannel("A")
     if alpha.getextrema()[0] < 250:
-        return source
+        return clean_portrait_edges(source)
     try:
         from rembg import new_session, remove
     except (ImportError, RuntimeError) as exc:
@@ -453,7 +495,7 @@ def remove_portrait_background(source: Image.Image) -> Image.Image:
     alpha = cutout.getchannel("A")
     alpha = alpha.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.GaussianBlur(0.45))
     cutout.putalpha(alpha)
-    return cutout
+    return clean_portrait_edges(cutout)
 
 
 def detect_face_box(source: Image.Image) -> tuple[int, int, int, int] | None:
@@ -588,7 +630,7 @@ def place_portrait(
     width, height = x2 - x1, y2 - y1
     metadata_path = portrait_cache.with_suffix(".json") if portrait_cache else None
     metadata = json.loads(metadata_path.read_text()) if metadata_path and metadata_path.is_file() else {}
-    if portrait_cache and portrait_cache.is_file() and metadata.get("framing_version") == 2:
+    if portrait_cache and portrait_cache.is_file() and metadata.get("framing_version") == PORTRAIT_CACHE_VERSION:
         with Image.open(portrait_cache) as source:
             portrait = source.convert("RGBA")
         face = metadata["face"]
@@ -603,7 +645,7 @@ def place_portrait(
         if portrait_cache:
             portrait_cache.parent.mkdir(parents=True, exist_ok=True)
             portrait.save(portrait_cache, format="PNG")
-            metadata_path.write_text(json.dumps({"face": face, "framing_version": 2}))
+            metadata_path.write_text(json.dumps({"face": face, "framing_version": PORTRAIT_CACHE_VERSION}))
     portrait, offset = fit_portrait(
         portrait, (width, height), face, zoom, shift_x, shift_y,
         face_fraction=0.54,
