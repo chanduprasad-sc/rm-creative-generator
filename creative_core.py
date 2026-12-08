@@ -100,17 +100,45 @@ def format_fee(value: Any) -> str | None:
     return caption_number(text)
 
 
-def build_whatsapp_caption(details: dict[str, Any], broker: str) -> str:
+CAPTION_VARIATIONS = (
+    ("Well done, {person}! 👏", "Keep up the great work! 🌟"),
+    ("A big round of applause for {person}! 👏", "Enjoy this moment and keep building on it. 🚀"),
+    ("Congratulations, {person}! 🎉", "Here’s to more moments worth celebrating. ✨"),
+    ("Cheers to {person}! 🎊", "Keep that momentum going! 🚀"),
+    ("Let’s celebrate {person}! 🎉", "Take a moment to enjoy the recognition. 👏"),
+    ("Big congratulations to {person}! 🥳", "Wishing you continued success! 🌟"),
+    ("A well-earned shout-out to {person}! 🙌", "Keep showing up and doing your best. ✨"),
+    ("Hats off to {person}! 👏", "Celebrate the progress and keep going! 🚀"),
+    ("Great work, {person}! 🌟", "Here’s to keeping that energy going. 🙌"),
+    ("Join us in congratulating {person}! 🎉", "Wishing you many more reasons to celebrate. ✨"),
+    ("Today we’re cheering for {person}! 🙌", "Enjoy the applause—you’ve earned it. 👏"),
+    ("Take a bow, {person}! 👏", "Keep bringing that same energy to what’s next. 🚀"),
+    ("Putting the spotlight on {person}! 🌟", "Congrats, and keep up the good work! 🎉"),
+    ("Congratulations and a big cheer for {person}! 📣", "Keep building on this effort. 💪"),
+    ("Here’s to {person}! 🏆", "Enjoy the recognition and keep moving forward. ✨"),
+    ("A special shout-out to {person}! 🎉", "Thanks for the effort. Keep it going! 🙌"),
+    ("Let’s give {person} a big cheer! 🙌", "Here’s to the next win. 🚀"),
+    ("Nicely done, {person}! 👏", "Keep that positive momentum going. ✨"),
+    ("We’re celebrating {person} today! 🎊", "Enjoy the moment, and all the best for what’s next! 🌟"),
+    ("Bravo, {person}! 👏", "Be proud of the effort and keep going! 💪"),
+)
+
+
+def build_whatsapp_caption(details: dict[str, Any], broker: str, *, variant: int | None = None) -> str:
     """Build a factual, WhatsApp-formatted caption without another AI request."""
     if broker not in CONTESTS:
         raise ValueError("Unsupported broker for caption")
     title = "Year End Bonanza" if broker == "HDFC" else "Rain of Rewards"
     name = clean_value(details["rm_name"])
     branch = clean_value(details.get("branch"))
-    greeting = f"Congratulations to *{name}*"
+    person = f"*{name}*"
     if branch:
-        greeting += f" from *{branch}*"
-    greeting += "! 👏"
+        person += f" from *{branch}*"
+    if variant is None:
+        greeting, closing = f"Congratulations to {person}! 👏", "Fantastic effort—keep the momentum going! 🚀"
+    else:
+        opening, closing = CAPTION_VARIATIONS[variant]
+        greeting = opening.format(person=person)
     sections = [f"*{title} — {broker}* 🏆✨", greeting]
     achievements = []
     runs = caption_number(details.get("total_runs"))
@@ -139,7 +167,7 @@ def build_whatsapp_caption(details: dict[str, Any], broker: str) -> str:
             team.append(f"{role.upper()}: *{value}*")
     if team:
         sections.append("\n".join(team))
-    sections.append("Fantastic effort—keep the momentum going! 🚀")
+    sections.append(closing)
     sections.append("#BasketYearEndBonanza" if broker == "HDFC" else "#RainOfRewards #SMC")
     return "\n\n".join(sections)
 

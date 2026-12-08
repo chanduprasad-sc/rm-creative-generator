@@ -7,6 +7,7 @@ import base64
 import json
 import logging
 import os
+import random
 import re
 import tempfile
 import time
@@ -21,7 +22,7 @@ from claude_usage import summarize_usage
 from clipboard_photo import decode_clipboard_photo
 from cloudinary_cutout import remove_background as cloudinary_remove_background
 from creative_core import (
-    ALLOWED_SUFFIXES, APP_DIR, CONTESTS, MAX_UPLOAD_BYTES, CreativeError,
+    ALLOWED_SUFFIXES, APP_DIR, CAPTION_VARIATIONS, CONTESTS, MAX_UPLOAD_BYTES, CreativeError,
     build_whatsapp_caption, extract_with_claude as extract_details, render_creative,
 )
 
@@ -244,6 +245,21 @@ def start_fresh() -> None:
     # New widget identities discard old browser-side uploads and clipboard events.
     state["creative_draft"] = draft + 1
     reset_photo_framing()
+
+
+def randomize_caption() -> None:
+    result = st.session_state.get("result")
+    if result and result.get("caption"):
+        current = result.get("caption_variant")
+        result["caption_variant"] = random.choice(
+            [i for i in range(len(CAPTION_VARIATIONS)) if i != current]
+        )
+
+
+def restore_standard_caption() -> None:
+    result = st.session_state.get("result")
+    if result:
+        result.pop("caption_variant", None)
 
 
 def reset_photo_framing() -> None:
@@ -489,7 +505,11 @@ if submitted:
                 duration_ms=(time.monotonic() - usage_started) * 1000)
 
 result = st.session_state.get("result")
-show_results = result and ((want_image and result.get("image")) or (want_caption and result.get("caption")))
+caption = result.get("caption") if result and want_caption else None
+caption_variant = result.get("caption_variant") if caption else None
+if caption_variant is not None:
+    caption = build_whatsapp_caption(result["details"], result["broker"], variant=caption_variant)
+show_results = result and ((want_image and result.get("image")) or caption)
 if show_results:
     section_heading("03", "Your results")
 if result and want_image and result.get("image"):
@@ -550,7 +570,7 @@ if result and want_image and result.get("image"):
           p:empty { display:none; }""", js=(APP_DIR / "share_image.js").read_text(encoding="utf-8"),
     )
     share_component(data={"png": base64.b64encode(result["image"]).decode("ascii"),
-                          "filename": filename, "caption": result.get("caption") if want_caption else None},
+                          "filename": filename, "caption": caption},
                     key="share_creative")
     with st.container(key="download_creative"):
         st.download_button(
@@ -560,11 +580,18 @@ if result and want_image and result.get("image"):
             mime="image/png",
             use_container_width=True,
         )
-if result and want_caption and result.get("caption"):
+if caption:
     st.subheader("WhatsApp caption")
-    st.caption("Paste it into WhatsApp to keep the formatting.")
-    render_copy_caption(result["caption"])
-    st.code(result["caption"], language=None, wrap_lines=True)
+    st.caption("Standard caption" if caption_variant is None else f"Variation {caption_variant + 1} of {len(CAPTION_VARIATIONS)}")
+    caption_actions = st.columns(2)
+    caption_actions[0].button("Randomize", key="randomize_caption", on_click=randomize_caption,
+                              help="Try another caption without changing the details or hashtags.",
+                              use_container_width=True)
+    if caption_variant is not None:
+        caption_actions[1].button("Use standard caption", key="restore_caption", on_click=restore_standard_caption,
+                                  use_container_width=True)
+    render_copy_caption(caption)
+    st.code(caption, language=None, wrap_lines=True)
 if result and want_image and result.get("unsupported_fields"):
     message = "These supplied fields have no place on the image template"
     if result.get("caption") and want_caption:
