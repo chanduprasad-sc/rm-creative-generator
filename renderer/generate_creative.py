@@ -425,11 +425,11 @@ def make_gradient(size: tuple[int, int], colors: tuple[str, str]) -> Image.Image
     return Image.alpha_composite(image.convert("RGBA"), glow.filter(ImageFilter.GaussianBlur(28))).convert("RGB")
 
 
-PORTRAIT_CACHE_VERSION = 4
+PORTRAIT_CACHE_VERSION = 5
 
 
 def clean_portrait_edges(cutout: Image.Image) -> Image.Image:
-    """Remove pale background spill at the silhouette, not highlights inside it."""
+    """Refine the silhouette's alpha and remove leftover background color."""
     import cv2
     import numpy as np
 
@@ -464,7 +464,14 @@ def clean_portrait_edges(cutout: Image.Image) -> Image.Image:
                     and colors[:length].mean() - colors[inner].mean() >= 70):
                 alpha[row, columns[:length]] = 0
     pixels[:, :, 3] = alpha
+    # Remove single-pixel spikes and faint haze without blurring the whole mask.
     solid = (alpha >= 224).astype(np.uint8)
+    median = cv2.medianBlur(alpha, 3)
+    spurs = (alpha > 0) & (median <= 24)
+    alpha[spurs] = median[spurs]
+    soft = (alpha > 0) & (alpha < 224)
+    alpha[soft] = np.rint(np.clip((alpha[soft].astype(np.float32) - 20) * (224 / 204), 0, 224)).astype(np.uint8)
+    pixels[:, :, 3] = alpha
     radius = min(12, max(2, round(min(x2 - x1, y2 - y1) * .014)))
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (radius * 2 + 1, radius * 2 + 1))
     core = cv2.erode(solid, kernel)
@@ -486,6 +493,12 @@ def clean_portrait_edges(cutout: Image.Image) -> Image.Image:
     lift = edge_rgb.mean(axis=1) - interior.mean(axis=1)
     pale = edge_rgb.min(axis=1)
     spill = np.clip((lift - 22) / 66, 0, 1) * np.clip((pale - 110) / 65, 0, 1)
+    # The soft fringe may be tinted rather than white. Pull unusually different
+    # colors toward adjacent foreground only in the translucent transition.
+    color_delta = np.max(np.abs(edge_rgb - interior), axis=1)
+    soft_edge = np.clip((224 - alpha[y, x].astype(np.float32)) / 130, 0, 1)
+    color_spill = np.clip((color_delta - 24) / 72, 0, 1) * soft_edge
+    spill = np.maximum(spill, color_spill)
     pixels[y, x, :3] = np.rint(edge_rgb + (interior - edge_rgb) * spill[:, None]).astype(np.uint8)
     pixels[y, x, 3] = np.rint(alpha[y, x] * (1 - .55 * spill)).astype(np.uint8)
     return Image.fromarray(pixels)
@@ -514,11 +527,8 @@ def remove_portrait_background(source: Image.Image) -> Image.Image:
     except Exception:
         # A basic mask is preferable to failing the entire creative if alpha matting
         # cannot solve an unusually small or low-contrast portrait.
-        result = remove(source, session=session, post_process_mask=True)
+        result = remove(source, session=session, post_process_mask=True, decontaminate=True)
     cutout = result.convert("RGBA")
-    alpha = cutout.getchannel("A")
-    alpha = alpha.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.GaussianBlur(0.45))
-    cutout.putalpha(alpha)
     return clean_portrait_edges(cutout)
 
 
