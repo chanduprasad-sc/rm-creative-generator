@@ -212,6 +212,27 @@ def section_heading(step: str, label: str) -> None:
     st.html(f'<div class="studio-step"><span class="studio-kicker">Step {step}</span><h2>{label}</h2></div>')
 
 
+def start_fresh() -> None:
+    state = st.session_state
+    draft = state.get("creative_draft", 0)
+    for key in (
+        "result", "parsed_details", "pasted_portrait",
+        "last_claude_usage", "last_claude_model", "last_usage_reused",
+        f"portrait_clipboard_{draft}", f"portrait_upload_{draft}",
+        *(f"creative_details_{broker}_{draft}" for broker in CONTESTS),
+    ):
+        state.pop(key, None)
+    # New widget identities discard old browser-side uploads and clipboard events.
+    state["creative_draft"] = draft + 1
+    reset_photo_framing()
+
+
+def reset_photo_framing() -> None:
+    st.session_state["portrait_zoom"] = 1.0
+    st.session_state["portrait_x"] = 0
+    st.session_state["portrait_y"] = 0
+
+
 def keep_broker_selected():
     selected = st.session_state["selected_broker"]
     if selected is None:
@@ -220,6 +241,9 @@ def keep_broker_selected():
         st.session_state["last_selected_broker"] = selected
 
 
+st.button("Start fresh", key="start_fresh_top", on_click=start_fresh,
+          help="Clear the current photo, details, and outputs. Keep your selections.")
+draft = st.session_state.get("creative_draft", 0)
 section_heading("01", "Choose a campaign")
 with st.container(key="campaign_controls"):
     broker = st.segmented_control("Broker", ["HDFC", "SMC"], default="HDFC",
@@ -255,12 +279,6 @@ if st.session_state.get("result", {}).get("broker", "HDFC") != broker:
     st.session_state["portrait_zoom"] = 1.0
     st.session_state["portrait_x"] = 0
     st.session_state["portrait_y"] = 0
-
-def reset_photo_framing() -> None:
-    st.session_state["portrait_zoom"] = 1.0
-    st.session_state["portrait_x"] = 0
-    st.session_state["portrait_y"] = 0
-
 
 st.session_state.setdefault("portrait_zoom", 1.0)
 st.session_state.setdefault("portrait_x", 0)
@@ -313,7 +331,7 @@ if want_image:
             }""",
             js=(APP_DIR / "paste_photo.js").read_text(encoding="utf-8"),
         )
-        pasted = paste_component(key="portrait_clipboard", data={"maxBytes": MAX_UPLOAD_BYTES},
+        pasted = paste_component(key=f"portrait_clipboard_{draft}", data={"maxBytes": MAX_UPLOAD_BYTES},
                                  on_photo_change=lambda: None)
         encoded_photo = getattr(pasted, "photo", None)
         if encoded_photo is not None:
@@ -334,6 +352,7 @@ if want_image:
             pasted_photo = st.session_state["pasted_portrait"]
     else:
         photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"],
+                                 key=f"portrait_upload_{draft}",
                                  help="Choose a clear photo of the RM’s face and shoulders, up to 12 MB.")
 
 if pasted_photo is not None:
@@ -353,10 +372,10 @@ if pasted_photo is not None:
       @media (prefers-reduced-motion: reduce) { .st-key-pasted_photo_ready { animation:none; } }
     </style>""")
 
-with st.form(f"creative_form_{broker}"):
+with st.form(f"creative_form_{broker}_{draft}"):
     details_text = st.text_area(
         "RM and performance details",
-        key=f"creative_details_{broker}",
+        key=f"creative_details_{broker}_{draft}",
         height=190,
         help="Paste the details as you received them, or enter one field per line.",
         placeholder=(
@@ -438,7 +457,8 @@ if submitted:
                 duration_ms=(time.monotonic() - usage_started) * 1000)
 
 result = st.session_state.get("result")
-if result and ((want_image and result.get("image")) or (want_caption and result.get("caption"))):
+show_results = result and ((want_image and result.get("image")) or (want_caption and result.get("caption")))
+if show_results:
     section_heading("03", "Your results")
 if result and want_image and result.get("image"):
     st.subheader("Campaign image")
@@ -511,6 +531,10 @@ if result and want_image and result.get("unsupported_fields"):
     if result.get("caption") and want_caption:
         message += " but are included in the caption"
     st.info(message + ": " + ", ".join(result["unsupported_fields"]))
+
+if show_results:
+    st.button("Start fresh", key="start_fresh_results", on_click=start_fresh,
+              help="Clear the current photo, details, and outputs. Keep your selections.")
 
 with st.container(key="studio_footer"):
     st.html('<hr class="studio-footer">')
