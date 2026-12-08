@@ -106,6 +106,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--portrait-x", type=float, default=0.0, help="Horizontal shift as a fraction of the photo frame")
     parser.add_argument("--portrait-y", type=float, default=0.0, help="Vertical shift as a fraction of the photo frame")
     parser.add_argument("--portrait-cache", type=Path, help="Session-local prepared cutout and face metadata for quick reframing")
+    parser.add_argument("--pre-cut", action="store_true", help="Input already has a transparent background")
     parser.add_argument(
         "--gradient",
         choices=sorted(GRADIENT_PALETTES),
@@ -660,6 +661,7 @@ def place_portrait(
     shift_x: float = 0.0,
     shift_y: float = 0.0,
     portrait_cache: Path | None = None,
+    pre_cut: bool = False,
 ) -> None:
     x1, y1, x2, y2 = box
     width, height = x2 - x1, y2 - y1
@@ -672,7 +674,8 @@ def place_portrait(
     else:
         with Image.open(portrait_path) as source:
             portrait = ImageOps.exif_transpose(source).convert("RGBA")
-        portrait = remove_portrait_background(portrait)
+        if not pre_cut:
+            portrait = remove_portrait_background(portrait)
         upper = upper_subject_box(portrait)
         face = detect_face_box(portrait.crop(upper))
         if face is not None:
@@ -743,6 +746,7 @@ def main() -> int:
         args.portrait_x,
         args.portrait_y,
         args.portrait_cache,
+        args.pre_cut,
     )
 
     supplied = {
