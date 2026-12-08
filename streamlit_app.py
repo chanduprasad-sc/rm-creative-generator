@@ -223,19 +223,30 @@ want_caption = output_options[1].checkbox("Generate caption", value=True, key="w
 photo = None
 pasted_photo = None
 if want_image:
-    source = st.radio("RM photo source", ["Upload photo", "Paste photo"], horizontal=True)
+    source = st.segmented_control("RM photo source", ["Upload photo", "Paste photo"], default="Upload photo")
     if source == "Paste photo":
         paste_component = register_component(
             "paste_portrait",
-            html='<label for="photo-clipboard">Click here, then press ⌘V or Ctrl+V</label>'
-                 '<textarea id="photo-clipboard" rows="1" placeholder="Paste a copied image here" inputmode="none"></textarea>'
-                 '<div role="status" aria-live="polite"></div>',
-            css="""label, textarea { display:block; width:100%; }
-            textarea { box-sizing:border-box; margin:0.35rem 0; padding:0.65rem; min-height:44px; resize:none;
-              font:inherit; border-radius:0.5rem; border:1px solid var(--st-text-color);
+            html='<div class="paste-box"><label for="photo-clipboard">Paste a photo</label>'
+                 '<textarea id="photo-clipboard" rows="1" placeholder="Click here and press ⌘V or Ctrl+V" inputmode="none" aria-describedby="paste-hint"></textarea>'
+                 '<small id="paste-hint">JPG, PNG or WEBP · up to 12 MB</small>'
+                 '<div role="status" aria-live="polite"></div></div>',
+            css=""".paste-box { padding:0.85rem; border-radius:0.65rem;
               background:var(--st-secondary-background-color); color:var(--st-text-color); }
+            label { display:block; font-weight:600; }
+            textarea { display:block; width:100%; box-sizing:border-box; margin:0.4rem 0;
+              padding:0.65rem; min-height:44px; resize:none; font:inherit; border-radius:0.5rem;
+              border:1px dashed var(--st-text-color); background:var(--st-background-color); color:inherit; }
+            textarea:hover { border-style:solid; }
             textarea:focus-visible { outline:2px solid var(--st-text-color); outline-offset:2px; }
-            textarea::placeholder { color:var(--st-text-color); opacity:1; }""",
+            textarea::placeholder { color:inherit; opacity:1; }
+            [role=status] { margin-top:0.35rem; }
+            [role=status]:empty { display:none; }
+            .paste-box[data-reading=true] textarea { animation:paste-read 900ms ease-in-out infinite alternate; }
+            @keyframes paste-read { to { opacity:0.65; } }
+            @media (prefers-reduced-motion: reduce) {
+              .paste-box[data-reading=true] textarea { animation:none; }
+            }""",
             js=(APP_DIR / "paste_photo.js").read_text(encoding="utf-8"),
         )
         pasted = paste_component(key="portrait_clipboard", data={"maxBytes": MAX_UPLOAD_BYTES},
@@ -247,13 +258,32 @@ if want_image:
             except ValueError as exc:
                 st.session_state.pop("pasted_portrait", None)
                 st.error(str(exc))
-        if st.session_state.get("pasted_portrait") and not st.button("Remove pasted photo"):
+        if st.session_state.get("pasted_portrait"):
+            with st.container(key="pasted_photo_ready"):
+                preview_col, info_col = st.columns([1, 5], vertical_alignment="center")
+                preview_col.image(st.session_state["pasted_portrait"][0], width=72)
+                info_col.markdown("**✓ Photo ready**")
+                info_col.caption("Paste another photo to replace it.")
+                if st.button("Remove pasted photo", key="remove_pasted_portrait"):
+                    st.session_state.pop("pasted_portrait", None)
+                    st.rerun()
             pasted_photo = st.session_state["pasted_portrait"]
-            st.caption("Pasted photo ready. Paste another image here to replace it.")
-        elif st.session_state.get("pasted_portrait"):
-            st.session_state.pop("pasted_portrait", None)
     else:
         photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"])
+
+if pasted_photo is not None:
+    st.html("""<style>
+      .st-key-pasted_photo_ready { animation:photo-ready 220ms ease-out both; }
+      .st-key-generate_outputs button {
+        background:#087652; border-color:#087652; color:#fff;
+      }
+      .st-key-generate_outputs button:hover { background:#065F46; }
+      .st-key-generate_outputs button:focus-visible {
+        outline:2px solid white; outline-offset:-4px;
+      }
+      @keyframes photo-ready { from { opacity:0.72; transform:translateY(4px); } }
+      @media (prefers-reduced-motion: reduce) { .st-key-pasted_photo_ready { animation:none; } }
+    </style>""")
 
 with st.form(f"creative_form_{broker}"):
     details_text = st.text_area(
@@ -277,7 +307,8 @@ with st.form(f"creative_form_{broker}"):
             "Subs fees: 1400"
         ),
     )
-    submitted = st.form_submit_button("Generate selected outputs", type="primary", use_container_width=True)
+    with st.container(key="generate_outputs"):
+        submitted = st.form_submit_button("Generate selected outputs", type="primary", use_container_width=True)
 
 if submitted:
     st.session_state["last_claude_usage"] = None

@@ -1,8 +1,14 @@
 export default function ({ parentElement, data, setTriggerValue }) {
   const field = parentElement.querySelector('textarea');
   const status = parentElement.querySelector('[role=status]');
+  const box = parentElement.querySelector('.paste-box');
   let reader;
-  status.textContent = '';
+  function showStatus(message = '', reading = false) {
+    status.textContent = message;
+    box.dataset.reading = String(reading);
+    field.setAttribute('aria-busy', String(reading));
+  }
+  showStatus();
   field.onpaste = (event) => {
     event.preventDefault();
     if (reader?.readyState === 1) return;
@@ -23,18 +29,18 @@ export default function ({ parentElement, data, setTriggerValue }) {
       return;
     }
     reader = new FileReader();
-    status.textContent = 'Reading photo…';
+    showStatus('Reading photo…', true);
     reader.onload = () => {
       const encoded = typeof reader.result === 'string' && reader.result.split(',', 2)[1];
       if (!encoded) {
-        status.textContent = 'Couldn’t read that photo. Try pasting again or upload the file.';
+        showStatus('Couldn’t read that photo. Try pasting again or upload the file.');
         return;
       }
-      status.textContent = '';
+      showStatus();
       setTriggerValue('photo', encoded);
     };
-    reader.onerror = () => { status.textContent = 'Couldn’t read that photo. Try pasting again or upload the file.'; };
-    reader.onabort = () => { status.textContent = ''; };
+    reader.onerror = () => showStatus('Couldn’t read that photo. Try pasting again or upload the file.');
+    reader.onabort = () => showStatus();
     reader.readAsDataURL(photo);
   };
   return () => {
