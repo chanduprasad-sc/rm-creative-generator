@@ -26,6 +26,11 @@ from creative_core import (
 
 
 OPERATOR_NAMES = ("Anuj", "Arya", "Deepak", "Manasi", "Manoj", "Mansi", "Praful", "Rica", "Thejus", "Twinkle")
+DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5"
+CLAUDE_MODELS = {
+    DEFAULT_CLAUDE_MODEL: "Claude Haiku 5.5",
+    "claude-sonnet-5-5": "Claude Sonnet 5.5",
+}
 
 def secret(name: str, default: str = "") -> str:
     try:
@@ -88,7 +93,8 @@ def render_copy_caption(caption: str) -> None:
     """, height=108, scrolling=False)
 
 
-def extract_with_claude(details_text: str, broker: str = "HDFC", require_runs: bool = True) -> dict[str, Any]:
+def extract_with_claude(details_text: str, broker: str = "HDFC", require_runs: bool = True, *,
+                        model: str = DEFAULT_CLAUDE_MODEL) -> dict[str, Any]:
     def store_usage(model, usage):
         st.session_state["last_claude_usage"] = summarize_usage(
             model, usage, secret("USD_INR_RATE", "93")
@@ -97,24 +103,23 @@ def extract_with_claude(details_text: str, broker: str = "HDFC", require_runs: b
     return extract_details(
         details_text, broker, require_runs,
         api_key=secret("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY", "").strip(),
-        model=secret("CLAUDE_MODEL", "claude-haiku-4-5-20251001"),
+        model=model,
         on_usage=store_usage,
     )
 
 
-def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True) -> dict[str, Any]:
+def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL) -> dict[str, Any]:
     if not want_image and not want_caption:
         raise CreativeError("Select at least one output: image or caption.")
     if want_image and not photo_bytes:
         raise CreativeError("Please upload an RM photograph to generate an image.")
     normalized_text = details_text.strip()
-    model = secret("CLAUDE_MODEL", "claude-haiku-4-5-20251001")
     cached = st.session_state.get("parsed_details", {})
     if cached.get("text") == normalized_text and cached.get("model") == model and cached.get("broker") == broker:
         details = cached["details"]
         st.session_state["last_usage_reused"] = True
     else:
-        details = extract_with_claude(normalized_text, broker, require_runs=False)
+        details = extract_with_claude(normalized_text, broker, require_runs=False, model=model)
         st.session_state["parsed_details"] = {"text": normalized_text, "model": model, "broker": broker, "details": details}
     if want_image and broker == "HDFC" and details.get("total_runs") is None:
         raise CreativeError("Please include the total runs to generate an HDFC image.")
@@ -274,6 +279,11 @@ with st.container(key="output_controls"):
     want_caption = output_options[1].checkbox("Generate caption", value=True, key="want_caption")
     st.caption("A photo is only needed when generating an image.")
 
+with st.expander("AI model · optional", expanded=False):
+    selected_model = st.selectbox("Model for reading details", list(CLAUDE_MODELS),
+                                  format_func=CLAUDE_MODELS.__getitem__, key="creative_claude_model")
+    st.caption("Haiku is the default. Try Sonnet if Haiku misreads your details; this won’t change photo quality.")
+
 photo = None
 pasted_photo = None
 if want_image:
@@ -379,6 +389,7 @@ with st.form(f"creative_form_{broker}"):
         )
 
 if submitted:
+    st.session_state["last_claude_model"] = selected_model
     st.session_state["last_claude_usage"] = None
     st.session_state["last_usage_reused"] = False
     usage_started = time.monotonic()
@@ -402,7 +413,10 @@ if submitted:
         else:
             try:
                 with st.spinner("Generating your selected outputs…"):
-                    st.session_state["result"] = generate(photo_bytes, suffix, details_text, framing, broker, want_image, want_caption)
+                    st.session_state["result"] = generate(
+                        photo_bytes, suffix, details_text, framing, broker, want_image, want_caption,
+                        model=selected_model,
+                    )
                     usage_status, usage_error = "success", ""
                     usage_images = int(bool(st.session_state["result"].get("image")))
                     usage_captions = int(bool(st.session_state["result"].get("caption")))
@@ -504,6 +518,9 @@ with st.container(key="studio_footer"):
 
 if "last_claude_usage" in st.session_state:
     with st.expander("Claude usage · latest attempt", expanded=False):
+        last_model = st.session_state.get("last_claude_model")
+        if last_model in CLAUDE_MODELS:
+            st.caption(CLAUDE_MODELS[last_model])
         usage = st.session_state["last_claude_usage"]
         if usage is not None:
             st.write(f"{usage['input'] + usage['output']:,} tokens ({usage['input']:,} input · {usage['output']:,} output)")
