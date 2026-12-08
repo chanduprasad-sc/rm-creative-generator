@@ -156,7 +156,18 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
 st.set_page_config(page_title="RM Creative Generator", page_icon="🏆", layout="centered")
 
 st.title("RM Creative Generator")
-broker = st.selectbox("Choose broker", ["HDFC", "SMC"], key="selected_broker")
+
+
+def keep_broker_selected():
+    selected = st.session_state["selected_broker"]
+    if selected is None:
+        st.session_state["selected_broker"] = st.session_state.get("last_selected_broker", "HDFC")
+    else:
+        st.session_state["last_selected_broker"] = selected
+
+
+broker = st.segmented_control("Choose broker", ["HDFC", "SMC"], default="HDFC",
+                              key="selected_broker", on_change=keep_broker_selected)
 def track_usage(**fields):
     try:
         return record_event(st.session_state,
@@ -173,9 +184,8 @@ def track_usage(**fields):
         return False
 
 st.caption("Usage counts are logged privately when enabled. Photos and pasted details are not logged.")
-operator = st.selectbox("Your name", (*OPERATOR_NAMES, "Write your name"), index=None,
-                        placeholder="Select your name (optional)",
-                        help="For private usage reporting only. Names are self-reported.")
+operator = st.pills("Your name (optional)", (*OPERATOR_NAMES, "Write your name"),
+                    key="selected_operator", help="For private usage reporting only. Names are self-reported.")
 if operator == "Write your name":
     operator = st.text_input("Write your name", key="usage_manual_operator", max_chars=80)
 st.session_state["usage_operator"] = (operator or "").strip()
