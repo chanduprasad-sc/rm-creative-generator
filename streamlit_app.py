@@ -325,16 +325,18 @@ photo = None
 pasted_photo = None
 background_engine = "standard"
 if want_image:
-    with st.expander("Background removal · optional", expanded=False):
-        if all(cloudinary_credentials()):
-            background_engine = st.selectbox(
-                "Background removal engine", ("standard", "cloudinary"),
-                format_func={"standard": "Standard (default)", "cloudinary": "Cloudinary"}.get,
-                key="background_engine",
-            )
-            st.caption("Cloudinary sends the photo to an external service and uses account credits. Use it only with approved photos.")
-        else:
-            st.caption("Standard is active. An admin can enable Cloudinary in Streamlit Secrets.")
+    cloudinary_ready = all(cloudinary_credentials())
+    background_engine = st.radio(
+        "Background Removal Engine", ("cloudinary", "standard"),
+        index=0 if cloudinary_ready else 1,
+        format_func={"cloudinary": "Cloudinary API (refined)", "standard": "Standard"}.__getitem__,
+        horizontal=True, disabled=not cloudinary_ready,
+        key="background_engine_choice" if cloudinary_ready else "background_engine_unconfigured",
+    )
+    if not cloudinary_ready:
+        st.caption("Standard is active. An admin can enable Cloudinary in Streamlit Secrets.")
+    elif background_engine == "cloudinary":
+        st.caption("Cloudinary sends the photo to an external service and uses account credits. Choose Standard for photos not approved for external processing.")
     source = st.segmented_control("Photo source", ["Upload photo", "Paste photo"], default="Upload photo")
     if source == "Paste photo":
         paste_component = register_component(
