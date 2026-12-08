@@ -1,11 +1,9 @@
 """Opt-in, authenticated portrait cutouts for Streamlit."""
 
-from hashlib import sha256
 from io import BytesIO
 import logging
 from pathlib import Path
 import re
-import time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -22,10 +20,7 @@ def remove_background(source: Path, cutout: Path, credentials: tuple[str, str, s
     base = f"https://api.cloudinary.com/v1_1/{cloud}/image"
     public_id = f"rm-cutout-{uuid4().hex}"
 
-    def signed(fields):
-        params = {**fields, "timestamp": str(int(time.time())), "type": "authenticated", "public_id": public_id}
-        value = "&".join(f"{name}={params[name]}" for name in sorted(params))
-        return {**params, "api_key": key, "signature": sha256((value + secret).encode()).hexdigest()}
+    asset = {"type": "authenticated", "public_id": public_id}
 
     # Normalize orientation, limit pixel size, and strip EXIF before sending.
     try:
@@ -39,10 +34,19 @@ def remove_background(source: Path, cutout: Path, credentials: tuple[str, str, s
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         raise CreativeError("Cloudinary needs a readable photo of at most 32 megapixels.") from exc
 
+    cleanup_needed = True
     try:
-        with requests.post(f"{base}/upload", data=signed({"eager": "e_background_removal/png", "overwrite": "false", "backup": "false"}),
+        with requests.post(f"{base}/upload", auth=(key, secret),
+                           data={**asset, "eager": "e_background_removal/png", "overwrite": "false", "backup": "false"},
                            files={"file": ("portrait.jpg", payload.getvalue(), "image/jpeg")},
                            timeout=(5, 55), allow_redirects=False) as upload:
+            if upload.status_code == 401:
+                cleanup_needed = False
+                raise CreativeError(
+                    "Cloudinary rejected the API credentials (HTTP 401). Check that the cloud name "
+                    "and enabled API key/secret pair are from the same product environment in Streamlit Secrets. "
+                    "Standard background removal is still available."
+                )
             if upload.status_code != 200:
                 raise CreativeError(f"Cloudinary couldn’t process this photo (HTTP {upload.status_code}). Try Standard background removal.")
             url = upload.json()["eager"][0]["secure_url"]
@@ -71,10 +75,11 @@ def remove_background(source: Path, cutout: Path, credentials: tuple[str, str, s
         raise CreativeError("Cloudinary couldn’t return a usable cutout. Try again or choose Standard background removal.") from exc
     finally:
         # Also try after timeouts: the service might have accepted the upload.
-        try:
-            with requests.post(f"{base}/destroy", data=signed({"invalidate": "true"}),
-                               timeout=(4, 8), allow_redirects=False) as response:
-                if response.status_code != 200 or response.json().get("result") not in ("ok", "not found"):
-                    raise ValueError
-        except (requests.RequestException, ValueError, AttributeError):
-            logging.getLogger(__name__).warning("Cloudinary cleanup not confirmed for asset %s", public_id)
+        if cleanup_needed:
+            try:
+                with requests.post(f"{base}/destroy", auth=(key, secret), data={**asset, "invalidate": "true"},
+                                   timeout=(4, 8), allow_redirects=False) as response:
+                    if response.status_code != 200 or response.json().get("result") not in ("ok", "not found"):
+                        raise ValueError
+            except (requests.RequestException, ValueError, AttributeError):
+                logging.getLogger(__name__).warning("Cloudinary cleanup not confirmed for asset %s", public_id)
