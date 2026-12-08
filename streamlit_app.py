@@ -25,7 +25,7 @@ from creative_core import (
 )
 
 
-OPERATOR_NAMES = ("Thejus", "Mansi", "Deepak", "Manoj", "Anuj", "Praful", "Twinkle")
+OPERATOR_NAMES = ("Anuj", "Arya", "Deepak", "Manasi", "Manoj", "Mansi", "Praful", "Rica", "Thejus", "Twinkle")
 
 def secret(name: str, default: str = "") -> str:
     try:
