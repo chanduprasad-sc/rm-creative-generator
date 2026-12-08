@@ -155,7 +155,56 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
 
 st.set_page_config(page_title="RM Creative Generator", page_icon="🏆", layout="centered")
 
-st.title("RM Creative Generator")
+st.html("""
+<style>
+  [data-testid="stMainBlockContainer"] {
+    max-width: 55rem;
+    padding-top: clamp(3.25rem, 8vw, 5rem);
+    padding-bottom: 3rem;
+  }
+  .studio-intro {
+    padding: 0 0 1.25rem;
+    border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    margin-bottom: .5rem;
+  }
+  .studio-intro h1 {
+    font-size: clamp(1.95rem, 5vw, 3rem);
+    line-height: 1.08;
+    letter-spacing: -.045em;
+    margin: .35rem 0 .65rem;
+    padding: 0;
+  }
+  .studio-intro p { margin: 0; max-width: 38rem; }
+  .studio-kicker {
+    display: block; font-size: .75rem; font-weight: 750;
+    letter-spacing: .1em; text-transform: uppercase;
+  }
+  .studio-kicker::before {
+    content: ""; display: inline-block; width: 1.25em; height: .2em;
+    margin-right: .65em; vertical-align: .24em; background: #D89521;
+  }
+  .st-key-campaign_controls, .st-key-output_controls, .st-key-pasted_photo_ready {
+    background: color-mix(in srgb, currentColor 4%, transparent);
+    padding: clamp(.75rem, 2.5vw, 1.25rem);
+    border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+    border-radius: .8rem;
+  }
+  .st-key-campaign_controls button { min-height: 2.5rem; }
+  .studio-step { margin: .75rem 0 .1rem; }
+  .studio-step h2 { margin: .25rem 0 0; padding: 0; font-size: clamp(1.45rem, 3vw, 1.85rem); letter-spacing: -.025em; }
+  .st-key-generate_outputs button, .st-key-download_creative button { min-height: 3rem; }
+  .studio-footer { margin-top: .75rem; }
+</style>
+<header class="studio-intro">
+  <span class="studio-kicker">Basket Investing</span>
+  <h1>RM Creative Generator</h1>
+  <p>Create a campaign image and a ready-to-copy WhatsApp caption.</p>
+</header>
+""")
+
+
+def section_heading(step: str, label: str) -> None:
+    st.html(f'<div class="studio-step"><span class="studio-kicker">Step {step}</span><h2>{label}</h2></div>')
 
 
 def keep_broker_selected():
@@ -166,8 +215,17 @@ def keep_broker_selected():
         st.session_state["last_selected_broker"] = selected
 
 
-broker = st.segmented_control("Choose broker", ["HDFC", "SMC"], default="HDFC",
-                              key="selected_broker", on_change=keep_broker_selected)
+section_heading("01", "Choose a campaign")
+with st.container(key="campaign_controls"):
+    broker = st.segmented_control("Broker", ["HDFC", "SMC"], default="HDFC",
+                                  key="selected_broker", on_change=keep_broker_selected)
+    st.subheader(CONTESTS[broker])
+    operator = st.pills("Your name (optional)", (*OPERATOR_NAMES, "Write your name"),
+                        key="selected_operator", help="For private usage reporting only. Names are self-reported.")
+    if operator == "Write your name":
+        operator = st.text_input("Write your name", key="usage_manual_operator", max_chars=80)
+
+
 def track_usage(**fields):
     try:
         return record_event(st.session_state,
@@ -183,17 +241,10 @@ def track_usage(**fields):
         )
         return False
 
-st.caption("Usage counts are logged privately when enabled. Photos and pasted details are not logged.")
-operator = st.pills("Your name (optional)", (*OPERATOR_NAMES, "Write your name"),
-                    key="selected_operator", help="For private usage reporting only. Names are self-reported.")
-if operator == "Write your name":
-    operator = st.text_input("Write your name", key="usage_manual_operator", max_chars=80)
 st.session_state["usage_operator"] = (operator or "").strip()
 if not st.session_state.get("usage_visit_recorded"):
     track_usage(action="visit")
     st.session_state["usage_visit_recorded"] = True
-st.header(CONTESTS[broker])
-st.caption("Paste the details below. Add an RM photo only if you want an image.")
 if st.session_state.get("result", {}).get("broker", "HDFC") != broker:
     st.session_state.pop("result", None)
     st.session_state["portrait_zoom"] = 1.0
@@ -215,15 +266,18 @@ framing = {
     "y": st.session_state["portrait_y"] / 100,
 }
 
-st.write("Outputs")
-output_options = st.columns(2)
-want_image = output_options[0].checkbox("Generate image", value=True, key="want_image")
-want_caption = output_options[1].checkbox("Generate caption", value=True, key="want_caption")
+section_heading("02", "Build your creative")
+with st.container(key="output_controls"):
+    st.markdown("**What do you want to generate?**")
+    output_options = st.columns(2)
+    want_image = output_options[0].checkbox("Generate image", value=True, key="want_image")
+    want_caption = output_options[1].checkbox("Generate caption", value=True, key="want_caption")
+    st.caption("A photo is only needed when generating an image.")
 
 photo = None
 pasted_photo = None
 if want_image:
-    source = st.segmented_control("RM photo source", ["Upload photo", "Paste photo"], default="Upload photo")
+    source = st.segmented_control("Photo source", ["Upload photo", "Paste photo"], default="Upload photo")
     if source == "Paste photo":
         paste_component = register_component(
             "paste_portrait",
@@ -269,11 +323,15 @@ if want_image:
                     st.rerun()
             pasted_photo = st.session_state["pasted_portrait"]
     else:
-        photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"])
+        photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"],
+                                 help="Choose a clear photo of the RM’s face and shoulders, up to 12 MB.")
 
 if pasted_photo is not None:
     st.html("""<style>
-      .st-key-pasted_photo_ready { animation:photo-ready 220ms ease-out both; }
+      .st-key-pasted_photo_ready {
+        border-inline-start: 3px solid #20A57A;
+        animation:photo-ready 220ms ease-out both;
+      }
       .st-key-generate_outputs button {
         background:#087652; border-color:#087652; color:#fff;
       }
@@ -287,9 +345,10 @@ if pasted_photo is not None:
 
 with st.form(f"creative_form_{broker}"):
     details_text = st.text_area(
-        "Creative details",
+        "RM and performance details",
         key=f"creative_details_{broker}",
         height=190,
+        help="Paste the details as you received them, or enter one field per line.",
         placeholder=(
             "RM: Prateek Kulkarni\n"
             "Runs: 100\n"
@@ -308,7 +367,16 @@ with st.form(f"creative_form_{broker}"):
         ),
     )
     with st.container(key="generate_outputs"):
-        submitted = st.form_submit_button("Generate selected outputs", type="primary", use_container_width=True)
+        generate_label = (
+            "Generate image & caption" if want_image and want_caption
+            else "Generate image" if want_image
+            else "Generate caption" if want_caption
+            else "Generate"
+        )
+        submitted = st.form_submit_button(
+            generate_label, type="primary", use_container_width=True,
+            disabled=not (want_image or want_caption),
+        )
 
 if submitted:
     st.session_state["last_claude_usage"] = None
@@ -356,7 +424,10 @@ if submitted:
                 duration_ms=(time.monotonic() - usage_started) * 1000)
 
 result = st.session_state.get("result")
+if result and ((want_image and result.get("image")) or (want_caption and result.get("caption"))):
+    section_heading("03", "Your results")
 if result and want_image and result.get("image"):
+    st.subheader("Campaign image")
     preview = st.empty()
     with st.expander("Adjust photo", expanded=False):
         st.slider("Zoom", 0.25, 4.0, step=0.05, format="%.2f×", key="portrait_zoom")
@@ -408,16 +479,17 @@ if result and want_image and result.get("image"):
     share_component(data={"png": base64.b64encode(result["image"]).decode("ascii"),
                           "filename": filename, "caption": result.get("caption") if want_caption else None},
                     key="share_creative")
-    st.download_button(
-        "Download PNG",
-        data=result["image"],
-        file_name=filename,
-        mime="image/png",
-        type="primary",
-        use_container_width=True,
-    )
+    with st.container(key="download_creative"):
+        st.download_button(
+            "Download PNG",
+            data=result["image"],
+            file_name=filename,
+            mime="image/png",
+            use_container_width=True,
+        )
 if result and want_caption and result.get("caption"):
     st.subheader("WhatsApp caption")
+    st.caption("Paste it into WhatsApp to keep the formatting.")
     render_copy_caption(result["caption"])
     st.code(result["caption"], language=None, wrap_lines=True)
 if result and want_image and result.get("unsupported_fields"):
@@ -425,6 +497,10 @@ if result and want_image and result.get("unsupported_fields"):
     if result.get("caption") and want_caption:
         message += " but are included in the caption"
     st.info(message + ": " + ", ".join(result["unsupported_fields"]))
+
+with st.container(key="studio_footer"):
+    st.html('<hr class="studio-footer">')
+    st.caption("Usage counts are logged privately when enabled. Photos and pasted details are not logged.")
 
 if "last_claude_usage" in st.session_state:
     with st.expander("Claude usage · latest attempt", expanded=False):
