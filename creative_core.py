@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +78,24 @@ def caption_number(value: Any) -> str | None:
     return f"{number[1]}{digits}{number[3] or ''}"
 
 
+def format_fee(value: Any) -> str | None:
+    """Expand common fee shorthand without changing its currency."""
+    text = clean_value(value)
+    if text is None:
+        return None
+    amount = re.fullmatch(r"([₹$]?)\s*([0-9]{1,24}(?:\.[0-9]{1,12})?)\s*(k|l|lakhs?)?(?:\s*/-)?", text, re.IGNORECASE)
+    if amount:
+        symbol, digits, unit = amount.groups()
+        if unit:
+            with localcontext() as context:
+                context.prec = 42
+                digits = format(Decimal(digits).scaleb(3 if unit.lower() == "k" else 5), "f")
+            if "." in digits:
+                digits = digits.rstrip("0").rstrip(".")
+        text = symbol + digits
+    return caption_number(text)
+
+
 def build_whatsapp_caption(details: dict[str, Any], broker: str) -> str:
     """Build a factual, WhatsApp-formatted caption without another AI request."""
     if broker not in CONTESTS:
@@ -91,7 +110,7 @@ def build_whatsapp_caption(details: dict[str, Any], broker: str) -> str:
     sections = [f"*{title} — {broker}* 🏆✨", greeting]
     achievements = []
     runs = caption_number(details.get("total_runs"))
-    fees = caption_number(details.get("total_fees"))
+    fees = format_fee(details.get("total_fees"))
     rewards = caption_number(details.get("reward_points"))
     if runs is not None:
         achievements.append(f"🏏 Total runs: *{runs}*")
@@ -103,7 +122,7 @@ def build_whatsapp_caption(details: dict[str, Any], broker: str) -> str:
         sections.append("\n".join(achievements))
     ftd = []
     for key, label in (("ftd_runs", "FTD runs"), ("ftd_subscription", "FTD subscription")):
-        value = caption_number(details.get(key))
+        value = format_fee(details.get(key)) if key == "ftd_subscription" else caption_number(details.get(key))
         if value is not None:
             ftd.append(f"📊 {label}: *{value}*")
     if ftd:
@@ -190,7 +209,15 @@ def extract_with_claude(
     rm_name = clean_value(data.get("rm_name"))
     if not rm_name:
         raise CreativeError("Could not find the RM name in the supplied text.")
-    raw_runs = data.get("total_runs")
+    # Prefer a clearly labeled, unambiguous input over model extraction.
+    # Anchoring the entire line excludes FTD runs, dates and trailing notes.
+    explicit_runs = {int(value.replace(",", "")) for value in re.findall(
+        r"^[ \t]*(?:total[ \t]+)?runs[ \t]*:[ \t]*([0-9]+(?:,[0-9]+)*)[ \t]*\r?$",
+        details_text, flags=re.IGNORECASE | re.MULTILINE,
+    )}
+    if len(explicit_runs) > 1:
+        raise CreativeError("The message lists different total runs. Please include only one total runs value.")
+    raw_runs = next(iter(explicit_runs)) if explicit_runs else data.get("total_runs")
     total_runs = None
     if raw_runs is not None and str(raw_runs).strip():
         cleaned_runs = str(raw_runs).replace(",", "").strip()
@@ -249,8 +276,9 @@ def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path
         "ftd_subscription": "--ftd-subscription",
     }
     for key, flag in flags.items():
-        if details.get(key):
-            command.extend([flag, str(details[key])])
+        value = format_fee(details.get(key)) if key in ("total_fees", "ftd_subscription") else details.get(key)
+        if value:
+            command.extend([flag, str(value)])
     for key, flag in {"zoom": "--portrait-zoom", "x": "--portrait-x", "y": "--portrait-y"}.items():
         command.extend([flag, str((framing or {}).get(key, 1.0 if key == "zoom" else 0.0))])
     if portrait_cache is not None:
