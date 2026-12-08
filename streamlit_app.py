@@ -19,6 +19,7 @@ from streamlit.components.v2 import component as register_component
 from usage_tracking import record_event
 from claude_usage import summarize_usage
 from clipboard_photo import decode_clipboard_photo
+from cloudinary_cutout import remove_background as cloudinary_remove_background
 from creative_core import (
     ALLOWED_SUFFIXES, APP_DIR, CONTESTS, MAX_UPLOAD_BYTES, CreativeError,
     build_whatsapp_caption, extract_with_claude as extract_details, render_creative,
@@ -38,6 +39,13 @@ def secret(name: str, default: str = "") -> str:
     except FileNotFoundError:
         value = default
     return str(value).strip()
+
+
+def cloudinary_credentials() -> tuple[str, str, str]:
+    def setting(name: str) -> str:
+        return secret(name) or os.environ.get(name, "").strip()
+
+    return setting("CLOUDINARY_CLOUD_NAME"), setting("CLOUDINARY_API_KEY"), setting("CLOUDINARY_API_SECRET")
 
 
 def render_copy_caption(caption: str) -> None:
@@ -108,7 +116,7 @@ def extract_with_claude(details_text: str, broker: str = "HDFC", require_runs: b
     )
 
 
-def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL) -> dict[str, Any]:
+def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL, background_engine: str = "standard") -> dict[str, Any]:
     if not want_image and not want_caption:
         raise CreativeError("Select at least one output: image or caption.")
     if want_image and not photo_bytes:
@@ -140,10 +148,20 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
         photo_path.write_bytes(photo_bytes)
         portrait_cache = temp_dir / "cutout.png"
         previous = st.session_state.get("result", {})
-        if previous.get("source_photo") == photo_bytes and previous.get("cutout"):
+        reuse = (previous.get("source_photo") == photo_bytes and previous.get("cutout")
+                 and previous.get("background_engine", "standard") == background_engine)
+        if reuse:
             portrait_cache.write_bytes(previous["cutout"])
             portrait_cache.with_suffix(".json").write_text(previous["cutout_metadata"])
-        summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
+        if background_engine == "cloudinary":
+            cutout_input = temp_dir / "cloudinary.png"
+            if reuse:
+                cutout_input.write_bytes(previous["cutout"])
+            else:
+                cloudinary_remove_background(photo_path, cutout_input, cloudinary_credentials())
+            summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True)
+        else:
+            summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
         result.update({
             "image": output_path.read_bytes(),
             "details": details,
@@ -152,6 +170,7 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
             "unsupported_fields": summary.get("unsupported_fields", []),
             "source_photo": photo_bytes,
             "source_suffix": suffix,
+            "background_engine": background_engine,
             "cutout": portrait_cache.read_bytes(),
             "cutout_metadata": portrait_cache.with_suffix(".json").read_text(),
         })
@@ -304,7 +323,18 @@ with st.expander("AI model · optional", expanded=False):
 
 photo = None
 pasted_photo = None
+background_engine = "standard"
 if want_image:
+    with st.expander("Background removal · optional", expanded=False):
+        if all(cloudinary_credentials()):
+            background_engine = st.selectbox(
+                "Background removal engine", ("standard", "cloudinary"),
+                format_func={"standard": "Standard (default)", "cloudinary": "Cloudinary"}.get,
+                key="background_engine",
+            )
+            st.caption("Cloudinary sends the photo to an external service and uses account credits. Use it only with approved photos.")
+        else:
+            st.caption("Standard is active. An admin can enable Cloudinary in Streamlit Secrets.")
     source = st.segmented_control("Photo source", ["Upload photo", "Paste photo"], default="Upload photo")
     if source == "Paste photo":
         paste_component = register_component(
@@ -434,7 +464,7 @@ if submitted:
                 with st.spinner("Generating your selected outputs…"):
                     st.session_state["result"] = generate(
                         photo_bytes, suffix, details_text, framing, broker, want_image, want_caption,
-                        model=selected_model,
+                        model=selected_model, background_engine=background_engine,
                     )
                     usage_status, usage_error = "success", ""
                     usage_images = int(bool(st.session_state["result"].get("image")))
@@ -462,6 +492,8 @@ if show_results:
     section_heading("03", "Your results")
 if result and want_image and result.get("image"):
     st.subheader("Campaign image")
+    if result.get("background_engine") == "cloudinary":
+        st.caption("Background removed with Cloudinary")
     preview = st.empty()
     with st.expander("Adjust photo", expanded=False):
         st.slider("Zoom", 0.25, 4.0, step=0.05, format="%.2f×", key="portrait_zoom")
@@ -482,7 +514,12 @@ if result and want_image and result.get("image"):
                 if result.get("cutout"):
                     portrait_cache.write_bytes(result["cutout"])
                     portrait_cache.with_suffix(".json").write_text(result["cutout_metadata"])
-                summary = render_creative(photo_path, result["details"], output_path, framing, portrait_cache, broker)
+                if result.get("background_engine") == "cloudinary":
+                    summary = render_creative(
+                        portrait_cache, result["details"], output_path, framing, portrait_cache, broker, pre_cut=True,
+                    )
+                else:
+                    summary = render_creative(photo_path, result["details"], output_path, framing, portrait_cache, broker)
                 result["image"] = output_path.read_bytes()
                 result["cutout"] = portrait_cache.read_bytes()
                 result["cutout_metadata"] = portrait_cache.with_suffix(".json").read_text()

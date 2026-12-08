@@ -51,6 +51,10 @@ EXTRACTION_TOOL = {
 class CreativeError(RuntimeError):
     """A user-facing generation failure."""
 
+    def __init__(self, message: str, *, slack_reason: str | None = None):
+        super().__init__(message)
+        self.slack_reason = slack_reason
+
 
 def clean_value(value: Any) -> str | None:
     if value is None:
@@ -145,7 +149,8 @@ def extract_with_claude(
     api_key: str, model: str, on_usage=None,
 ) -> dict[str, Any]:
     if not api_key:
-        raise CreativeError("ANTHROPIC_API_KEY has not been configured.")
+        raise CreativeError("ANTHROPIC_API_KEY has not been configured.",
+                            slack_reason="Claude isn’t configured. Ask the bot admin to check its settings.")
     payload = {
         "model": model,
         "max_tokens": 500,
@@ -188,27 +193,46 @@ def extract_with_claude(
             json=payload,
             timeout=60,
         )
+    except requests.Timeout as exc:
+        raise CreativeError("Claude did not respond in time.",
+                            slack_reason="Claude timed out. Please try again in a minute.") from exc
     except requests.RequestException as exc:
-        raise CreativeError(f"Could not reach Claude: {exc}") from exc
+        raise CreativeError(f"Could not reach Claude: {exc}",
+                            slack_reason="The bot couldn’t reach Claude. Try again, or ask the bot admin to check its connection.") from exc
 
     if not response.ok:
         try:
             message = response.json().get("error", {}).get("message", response.text)
         except ValueError:
             message = response.text
-        raise CreativeError(f"Claude API error: {message}")
+        status = response.status_code
+        if status in (401, 403, 404):
+            reason = "Claude rejected the bot’s credentials or model access. Ask the bot admin to check the API key and selected model."
+        elif status == 402:
+            reason = "Claude returned a billing error. Ask the bot admin to check the account balance."
+        elif status == 429:
+            reason = "Claude rate-limited the bot. Please try again in a minute."
+        elif status >= 500:
+            reason = "Claude is temporarily unavailable. Please try again in a minute."
+        else:
+            reason = f"Claude rejected the extraction request (HTTP {status}). Ask the bot admin to check the model and request settings."
+        raise CreativeError(f"Claude API error: {message}", slack_reason=reason)
 
     body = response.json()
     if on_usage is not None and "usage" in body:
         on_usage(body.get("model") or model, body["usage"])
     tool_blocks = [block for block in body.get("content", []) if block.get("type") == "tool_use"]
     if not tool_blocks:
-        raise CreativeError("Claude did not return the required structured details.")
+        reason = ("Claude hit its response limit before returning the creative details. Try a shorter message."
+                  if body.get("stop_reason") == "max_tokens"
+                  else "Claude didn’t return usable creative details. Try a short message with labeled fields, such as `RM: Name` and `Total Runs: 100`.")
+        raise CreativeError("Claude did not return the required structured details.", slack_reason=reason)
 
     data = tool_blocks[0].get("input", {})
     rm_name = clean_value(data.get("rm_name"))
     if not rm_name:
-        raise CreativeError("Could not find the RM name in the supplied text.")
+        raise CreativeError("Could not find the RM name in the supplied text.",
+                            slack_reason="I couldn’t read the RM name. Add a line like `RM: Full Name`.")
     # Prefer a clearly labeled, unambiguous input over model extraction.
     # Anchoring the entire line excludes FTD runs, dates and trailing notes.
     explicit_runs = {int(value.replace(",", "")) for value in re.findall(
@@ -216,16 +240,19 @@ def extract_with_claude(
         details_text, flags=re.IGNORECASE | re.MULTILINE,
     )}
     if len(explicit_runs) > 1:
-        raise CreativeError("The message lists different total runs. Please include only one total runs value.")
+        reason = "I found more than one total-runs value. Keep just one line, like `Total Runs: 100`."
+        raise CreativeError(reason, slack_reason=reason)
     raw_runs = next(iter(explicit_runs)) if explicit_runs else data.get("total_runs")
     total_runs = None
     if raw_runs is not None and str(raw_runs).strip():
         cleaned_runs = str(raw_runs).replace(",", "").strip()
         if not re.fullmatch(r"\d+", cleaned_runs):
-            raise CreativeError("Runs must be a non-negative whole number.")
+            raise CreativeError("Runs must be a non-negative whole number.",
+                                slack_reason="Total runs must be a non-negative whole number. Use `Total Runs: 100`.")
         total_runs = int(cleaned_runs)
     if require_runs and broker == "HDFC" and total_runs is None:
-        raise CreativeError("Please include the total runs for HDFC.")
+        raise CreativeError("Please include the total runs for HDFC.",
+                            slack_reason="I couldn’t read the total runs for HDFC. Use `Total Runs: 100` rather than `Runs -100`.")
 
     approved = {
         "rm_name": rm_name,
@@ -246,7 +273,7 @@ def extract_with_claude(
     return approved
 
 
-def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None, portrait_cache: Path | None = None, broker: str = "HDFC") -> dict[str, Any]:
+def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None, portrait_cache: Path | None = None, broker: str = "HDFC", *, pre_cut: bool = False) -> dict[str, Any]:
     command = [
         sys.executable,
         str(RENDERER),
@@ -283,8 +310,12 @@ def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path
         command.extend([flag, str((framing or {}).get(key, 1.0 if key == "zoom" else 0.0))])
     if portrait_cache is not None:
         command.extend(["--portrait-cache", str(portrait_cache)])
+    if pre_cut:
+        command.append("--pre-cut")
 
     environment = os.environ.copy()
+    for name in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
+        environment.pop(name, None)
     environment.setdefault("NUMBA_CACHE_DIR", "/tmp/year-end-rembg-numba")
     try:
         result = subprocess.run(
@@ -295,7 +326,8 @@ def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path
             env=environment,
         )
     except subprocess.TimeoutExpired as exc:
-        raise CreativeError("Image processing timed out. Please try a smaller or clearer portrait.") from exc
+        reason = "Image processing timed out. Please try a smaller or clearer portrait."
+        raise CreativeError(reason, slack_reason=reason) from exc
     if result.returncode != 0:
         message = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "Image rendering failed."
         raise CreativeError(message)
