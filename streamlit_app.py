@@ -18,6 +18,7 @@ from streamlit.components.v1 import html as component_html
 from streamlit.components.v2 import component as register_component
 from usage_tracking import record_event
 from claude_usage import summarize_usage
+from clipboard_photo import decode_clipboard_photo
 from creative_core import (
     ALLOWED_SUFFIXES, APP_DIR, CONTESTS, MAX_UPLOAD_BYTES, CreativeError,
     build_whatsapp_caption, extract_with_claude as extract_details, render_creative,
@@ -209,10 +210,45 @@ output_options = st.columns(2)
 want_image = output_options[0].checkbox("Generate image", value=True, key="want_image")
 want_caption = output_options[1].checkbox("Generate caption", value=True, key="want_caption")
 
+photo = None
+pasted_photo = None
+if want_image:
+    source = st.radio("RM photo source", ["Upload photo", "Paste photo"], horizontal=True)
+    if source == "Paste photo":
+        paste_component = register_component(
+            "paste_portrait",
+            html='<label for="photo-clipboard">Click here, then press ⌘V or Ctrl+V</label>'
+                 '<textarea id="photo-clipboard" rows="1" placeholder="Paste a copied image here" inputmode="none"></textarea>'
+                 '<div role="status" aria-live="polite"></div>',
+            css="""label, textarea { display:block; width:100%; }
+            textarea { box-sizing:border-box; margin:0.35rem 0; padding:0.65rem; min-height:44px; resize:none;
+              font:inherit; border-radius:0.5rem; border:1px solid var(--st-text-color);
+              background:var(--st-secondary-background-color); color:var(--st-text-color); }
+            textarea:focus-visible { outline:2px solid var(--st-text-color); outline-offset:2px; }
+            textarea::placeholder { color:var(--st-text-color); opacity:1; }""",
+            js=(APP_DIR / "paste_photo.js").read_text(encoding="utf-8"),
+        )
+        pasted = paste_component(key="portrait_clipboard", data={"maxBytes": MAX_UPLOAD_BYTES},
+                                 on_photo_change=lambda: None)
+        encoded_photo = getattr(pasted, "photo", None)
+        if encoded_photo is not None:
+            try:
+                st.session_state["pasted_portrait"] = decode_clipboard_photo(encoded_photo)
+            except ValueError as exc:
+                st.session_state.pop("pasted_portrait", None)
+                st.error(str(exc))
+        if st.session_state.get("pasted_portrait") and not st.button("Remove pasted photo"):
+            pasted_photo = st.session_state["pasted_portrait"]
+            st.caption("Pasted photo ready. Paste another image here to replace it.")
+        elif st.session_state.get("pasted_portrait"):
+            st.session_state.pop("pasted_portrait", None)
+    else:
+        photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"])
+
 with st.form(f"creative_form_{broker}"):
-    photo = st.file_uploader("RM photo", type=["jpg", "jpeg", "png", "webp"], disabled=not want_image, help="Required only when Generate image is selected.")
     details_text = st.text_area(
         "Creative details",
+        key=f"creative_details_{broker}",
         height=190,
         placeholder=(
             "RM: Prateek Kulkarni\n"
@@ -241,17 +277,19 @@ if submitted:
     usage_images = usage_captions = 0
     if not want_image and not want_caption:
         st.error("Select at least one output: image or caption.")
-    elif want_image and photo is None:
-        st.error("Please upload an RM photograph.")
+    elif want_image and photo is None and pasted_photo is None:
+        st.error("Please upload or paste an RM photograph.")
     elif len(details_text.strip()) < 3:
         st.error("Please enter the RM name and creative details.")
     else:
         photo_bytes = photo.getvalue() if want_image and photo is not None else None
         suffix = Path(photo.name).suffix.lower() if photo_bytes else ".png"
+        if pasted_photo is not None:
+            photo_bytes, suffix = pasted_photo
         if want_image and suffix not in ALLOWED_SUFFIXES:
             st.error("Upload a JPG, PNG, or WEBP photograph.")
-        elif want_image and len(photo_bytes) > MAX_UPLOAD_BYTES:
-            st.error("The photograph must be smaller than 12 MB.")
+        elif want_image and (not photo_bytes or len(photo_bytes) > MAX_UPLOAD_BYTES):
+            st.error("Choose a non-empty photograph that is 12 MB or smaller.")
         else:
             try:
                 with st.spinner("Generating your selected outputs…"):
@@ -310,13 +348,19 @@ if result and want_image and result.get("image"):
     filename = (f"hdfc-year-end-bonanza-{safe_name}-{result['details']['total_runs']}-runs.png"
                 if broker == "HDFC" else f"smc-rain-of-rewards-{safe_name}.png")
     share_component = register_component(
-        "share_creative", html='<button type="button">Share Image</button><p role="status"></p>',
-        css="""button { width:100%; min-height:48px; font:600 1rem system-ui; cursor:pointer;
+        "share_creative", html='<div class="image-actions"><button type="button" id="share-image">Share Image</button>'
+                               '<button type="button" id="copy-image">Copy Image</button></div><p role="status"></p>',
+        css=""".image-actions { display:flex; flex-wrap:wrap; gap:0.5rem; }
+          button { flex:1 1 14rem; min-height:48px; font:600 1rem system-ui; cursor:pointer;
           border-radius:0.5rem; border:1px solid #0F766E; color:#FFFFFF;
           background:#0F766E; padding:0.5rem 1rem; }
           button:hover:not(:disabled) { background:#115E59; }
           button:active:not(:disabled) { background:#134E4A; }
           button:focus-visible { outline:2px solid #FFFFFF; outline-offset:-5px; }
+          #copy-image { color:var(--st-text-color); background:var(--st-secondary-background-color);
+            border-color:var(--st-text-color); }
+          #copy-image:hover:not(:disabled), #copy-image:focus-visible { outline:2px solid var(--st-text-color); outline-offset:-4px; }
+          #copy-image:active:not(:disabled) { outline-width:3px; }
           button:disabled { opacity:0.7; cursor:wait; } p { margin:0.35rem 0; font:0.875rem system-ui; }
           p:empty { display:none; }""", js=(APP_DIR / "share_image.js").read_text(encoding="utf-8"),
     )

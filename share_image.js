@@ -1,6 +1,7 @@
 // Streamlit Components v2: runs in the page so mobile file sharing is not iframe-blocked.
 export default function ({ parentElement, data }) {
-  const button = parentElement.querySelector('button');
+  const button = parentElement.querySelector('#share-image');
+  const copyImageButton = parentElement.querySelector('#copy-image');
   const status = parentElement.querySelector('[role=status]');
   const caption = data.caption || '';
   button.textContent = caption ? 'Share Image & Copy Caption' : 'Share Image';
@@ -11,6 +12,23 @@ export default function ({ parentElement, data }) {
   const shareData = { files: [file] };
   let supported = false;
   try { supported = Boolean(navigator.share && navigator.canShare && navigator.canShare(shareData)); } catch (_) {}
+
+  copyImageButton.onclick = async () => {
+    if (!navigator.clipboard?.write || typeof ClipboardItem !== 'function') {
+      status.textContent = 'This browser can’t copy images. Use Download PNG below.';
+      return;
+    }
+    button.disabled = copyImageButton.disabled = true;
+    status.textContent = 'Copying image…';
+    try {
+      await navigator.clipboard.write([new ClipboardItem({'image/png': file})]);
+      status.textContent = 'Image copied. Paste it into WhatsApp, Slack, or another app.';
+    } catch (_) {
+      status.textContent = 'Couldn’t copy the image. Use Download PNG below.';
+    } finally {
+      button.disabled = copyImageButton.disabled = false;
+    }
+  };
 
   function copyCaption() {
     if (!caption) return Promise.resolve('');
@@ -33,7 +51,7 @@ export default function ({ parentElement, data }) {
   }
 
   button.onclick = async () => {
-    button.disabled = true;
+    button.disabled = copyImageButton.disabled = true;
     status.textContent = '';
     // Start both directly from the tap; awaiting clipboard first can lose activation.
     const copy = copyCaption();
@@ -45,8 +63,8 @@ export default function ({ parentElement, data }) {
       }
     }
     status.textContent = [message, await copy].filter(Boolean).join(' ');
-    button.disabled = false;
+    button.disabled = copyImageButton.disabled = false;
   };
   status.textContent = caption ? 'Copies the caption so you can paste it in the receiving app.' : '';
-  return () => { button.onclick = null; };
+  return () => { button.onclick = copyImageButton.onclick = null; };
 }
