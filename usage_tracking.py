@@ -8,7 +8,8 @@ import requests
 
 def record_event(state, endpoint, token, *, action="generate", broker="", status="success",
                  images=0, captions=0, error_code="", duration_ms=0,
-                 output_mode=None, input_tokens=None, output_tokens=None, cost_inr=None):
+                 output_mode=None, input_tokens=None, output_tokens=None, cost_inr=None,
+                 slack_channel_id=None):
     if not endpoint or not token:
         return False
     state.setdefault("usage_session_id", str(uuid4()))
@@ -23,6 +24,8 @@ def record_event(state, endpoint, token, *, action="generate", broker="", status
     if action == "generate" and output_mode is not None:
         event.update(output_mode=output_mode, input_tokens=input_tokens,
                      output_tokens=output_tokens, cost_inr=cost_inr)
+    if action == "generate" and slack_channel_id:
+        event["slack_channel_id"] = slack_channel_id
     # Bounded session-local retry queue. Stable event IDs let the receiver deduplicate.
     queue = state.setdefault("usage_pending", [])
     queue.append(event)
