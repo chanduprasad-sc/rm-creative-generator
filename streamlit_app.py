@@ -237,6 +237,7 @@ def start_fresh() -> None:
     draft = state.get("creative_draft", 0)
     for key in (
         "result", "parsed_details", "pasted_portrait",
+        "background_engine_choice",
         "last_claude_usage", "last_claude_model", "last_usage_reused",
         f"portrait_clipboard_{draft}", f"portrait_upload_{draft}",
         *(f"creative_details_{broker}_{draft}" for broker in CONTESTS),
@@ -343,8 +344,8 @@ background_engine = "standard"
 if want_image:
     cloudinary_ready = all(cloudinary_credentials())
     background_engine = st.radio(
-        "Background Removal Engine", ("cloudinary", "standard"),
-        index=0 if cloudinary_ready else 1,
+        "Background Removal Engine", ("standard", "cloudinary"),
+        index=0,
         format_func={"cloudinary": "Cloudinary API (refined)", "standard": "Standard"}.__getitem__,
         horizontal=True, disabled=not cloudinary_ready,
         key="background_engine_choice" if cloudinary_ready else "background_engine_unconfigured",
