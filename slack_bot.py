@@ -90,7 +90,7 @@ def download_photo(client, file_id, token, folder):
     return path.rename(folder / ("portrait" + suffix))
 
 
-def log_attempt(body, event, broker, started, usage, delivered, *, creative_details=None):
+def log_attempt(body, event, broker, started, usage, delivered, *, creative_details=None, failure_reason=None):
     try:
         user = event["user"]
         session_id = str(uuid5(NAMESPACE_URL, f"slack:{body.get('team_id', '')}:{user}"))
@@ -100,6 +100,7 @@ def log_attempt(body, event, broker, started, usage, delivered, *, creative_deta
             broker=broker, output_mode="Image + caption", status="success" if delivered else "failure",
             slack_channel_id=event["channel"],
             creative_details=creative_details,
+            failure_reason=failure_reason,
             images=int(delivered), captions=int(delivered),
             input_tokens=usage.get("input"), output_tokens=usage.get("output"), cost_inr=usage.get("cost"),
             error_code="" if delivered else "generation_error", duration_ms=(time.monotonic() - started) * 1000,
@@ -193,7 +194,11 @@ class CreativeBot:
             notify(reason or f"I couldn’t finish the creative during {stage}. Ask the bot admin to check the logs.")
         finally:
             self.render_slot.release()
-            log_attempt(body, event, broker, started, usage, delivered, creative_details=details)
+            reasons = {"download": "photo_download", "details extraction": "details_extraction",
+                       "image rendering": "image_generation", "Slack upload": "slack_upload",
+                       "posting the caption": "slack_caption"}
+            log_attempt(body, event, broker, started, usage, delivered, creative_details=details,
+                        failure_reason=None if delivered else reasons[stage])
 
 
 def main():

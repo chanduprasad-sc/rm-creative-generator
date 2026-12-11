@@ -14,7 +14,7 @@ CREATIVE_FIELDS = (
 def record_event(state, endpoint, token, *, action="generate", broker="", status="success",
                  images=0, captions=0, error_code="", duration_ms=0,
                  output_mode=None, input_tokens=None, output_tokens=None, cost_inr=None,
-                 slack_channel_id=None, creative_details=None):
+                 slack_channel_id=None, creative_details=None, failure_reason=None):
     if not endpoint or not token:
         return False
     state.setdefault("usage_session_id", str(uuid4()))
@@ -31,6 +31,10 @@ def record_event(state, endpoint, token, *, action="generate", broker="", status
                      output_tokens=output_tokens, cost_inr=cost_inr)
     if action == "generate" and slack_channel_id:
         event["slack_channel_id"] = slack_channel_id
+    if action == "generate" and output_mode is not None and not slack_channel_id:
+        event["source"] = "app"
+    if action == "generate" and status == "failure" and failure_reason:
+        event["failure_reason"] = failure_reason
     if action == "generate" and creative_details:
         fields = {}
         for name in CREATIVE_FIELDS:

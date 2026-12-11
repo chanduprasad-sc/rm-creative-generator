@@ -462,13 +462,17 @@ if submitted:
     st.session_state["last_usage_reused"] = False
     usage_started = time.monotonic()
     usage_status, usage_error = "failure", "validation"
+    failure_reason = None
     usage_images = usage_captions = 0
     usage_details = None
     if not want_image and not want_caption:
+        failure_reason = "no_output"
         st.error("Select at least one output: image or caption.")
     elif want_image and photo is None and pasted_photo is None:
+        failure_reason = "missing_photo"
         st.error("Please upload or paste an RM photograph.")
     elif len(details_text.strip()) < 3:
+        failure_reason = "missing_details"
         st.error("Please enter the RM name and creative details.")
     else:
         photo_bytes = photo.getvalue() if want_image and photo is not None else None
@@ -476,8 +480,10 @@ if submitted:
         if pasted_photo is not None:
             photo_bytes, suffix = pasted_photo
         if want_image and suffix not in ALLOWED_SUFFIXES:
+            failure_reason = "photo_format"
             st.error("Upload a JPG, PNG, or WEBP photograph.")
         elif want_image and (not photo_bytes or len(photo_bytes) > MAX_UPLOAD_BYTES):
+            failure_reason = "photo_size"
             st.error("Choose a non-empty photograph that is 12 MB or smaller.")
         else:
             try:
@@ -499,12 +505,19 @@ if submitted:
             if (parsed.get("text") == details_text.strip() and parsed.get("model") == selected_model
                     and parsed.get("broker") == broker):
                 usage_details = parsed.get("details")
+            if usage_status == "failure":
+                failure_reason = (
+                    "details_extraction" if usage_details is None else
+                    "missing_runs" if want_image and broker == "HDFC" and usage_details.get("total_runs") is None else
+                    "image_generation" if want_image else "unexpected"
+                )
     attempt_usage = st.session_state["last_claude_usage"] or {}
     if st.session_state["last_usage_reused"] or usage_error == "validation":
         attempt_usage = {"input": 0, "output": 0, "cost": 0}
     output_mode = {(True, True): "Image + caption", (True, False): "Image only",
                    (False, True): "Caption only", (False, False): "No output selected"}
     track_usage(status=usage_status, images=usage_images, captions=usage_captions,
+                failure_reason=failure_reason,
                 creative_details=usage_details,
                 output_mode=output_mode[(want_image, want_caption)],
                 input_tokens=attempt_usage.get("input"), output_tokens=attempt_usage.get("output"),
