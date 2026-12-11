@@ -342,7 +342,7 @@ def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path
         command.append("--pre-cut")
 
     environment = os.environ.copy()
-    for name in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
+    for name in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET", "BGCLEAR_API_KEY"):
         environment.pop(name, None)
     environment.setdefault("NUMBA_CACHE_DIR", "/tmp/year-end-rembg-numba")
     try:

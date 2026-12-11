@@ -20,6 +20,7 @@ from streamlit.components.v2 import component as register_component
 from usage_tracking import record_event
 from claude_usage import summarize_usage
 from clipboard_photo import decode_clipboard_photo
+from bgclear_cutout import remove_background as bgclear_remove_background
 from cloudinary_cutout import remove_background as cloudinary_remove_background
 from creative_core import (
     ALLOWED_SUFFIXES, APP_DIR, CAPTION_VARIATIONS, CONTESTS, MAX_UPLOAD_BYTES, CreativeError,
@@ -47,6 +48,10 @@ def cloudinary_credentials() -> tuple[str, str, str]:
         return secret(name) or os.environ.get(name, "").strip()
 
     return setting("CLOUDINARY_CLOUD_NAME"), setting("CLOUDINARY_API_KEY"), setting("CLOUDINARY_API_SECRET")
+
+
+def bgclear_key() -> str:
+    return secret("BGCLEAR_API_KEY") or os.environ.get("BGCLEAR_API_KEY", "").strip()
 
 
 def render_copy_caption(caption: str) -> None:
@@ -154,12 +159,14 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
         if reuse:
             portrait_cache.write_bytes(previous["cutout"])
             portrait_cache.with_suffix(".json").write_text(previous["cutout_metadata"])
-        if background_engine == "cloudinary":
-            cutout_input = temp_dir / "cloudinary.png"
+        if background_engine in ("cloudinary", "bgclear"):
+            cutout_input = temp_dir / "external-cutout.png"
             if reuse:
                 cutout_input.write_bytes(previous["cutout"])
-            else:
+            elif background_engine == "cloudinary":
                 cloudinary_remove_background(photo_path, cutout_input, cloudinary_credentials())
+            else:
+                bgclear_remove_background(photo_path, cutout_input, bgclear_key())
             summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True)
         else:
             summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
@@ -343,17 +350,23 @@ pasted_photo = None
 background_engine = "standard"
 if want_image:
     cloudinary_ready = all(cloudinary_credentials())
+    bgclear_ready = bool(bgclear_key())
+    engine_options = ("standard",) + (("cloudinary",) if cloudinary_ready else ()) + (("bgclear",) if bgclear_ready else ())
     background_engine = st.radio(
-        "Background Removal Engine", ("standard", "cloudinary"),
+        "Background Removal Engine", engine_options,
         index=0,
-        format_func={"cloudinary": "Cloudinary API (refined)", "standard": "Standard"}.__getitem__,
-        horizontal=True, disabled=not cloudinary_ready,
-        key="background_engine_choice" if cloudinary_ready else "background_engine_unconfigured",
+        format_func={"cloudinary": "Cloudinary API (refined)", "standard": "Standard",
+                     "bgclear": "bgclear API (free preview)"}.__getitem__,
+        horizontal=True, key="background_engine_choice",
     )
-    if not cloudinary_ready:
-        st.caption("Standard is active. An admin can enable Cloudinary in Streamlit Secrets.")
-    elif background_engine == "cloudinary":
+    if background_engine == "cloudinary":
         st.caption("Cloudinary sends the photo to an external service and uses account credits. Choose Standard for photos not approved for external processing.")
+    elif background_engine == "bgclear":
+        st.caption("bgclear sends the photo to an external service. The cutout is limited to 800 px on its longest side and uses no credits. Use only approved photos.")
+    else:
+        missing_engines = [name for name, ready in (("Cloudinary", cloudinary_ready), ("bgclear", bgclear_ready)) if not ready]
+        if missing_engines:
+            st.caption("An admin can enable " + " and ".join(missing_engines) + " in Streamlit Secrets.")
     source = st.segmented_control("Photo source", ["Upload photo", "Paste photo"], default="Upload photo")
     if source == "Paste photo":
         paste_component = register_component(
@@ -536,6 +549,8 @@ if result and want_image and result.get("image"):
     st.subheader("Campaign image")
     if result.get("background_engine") == "cloudinary":
         st.caption("Background removed with Cloudinary")
+    elif result.get("background_engine") == "bgclear":
+        st.caption("Background removed with bgclear (free preview)")
     preview = st.empty()
     with st.expander("Adjust photo", expanded=False):
         st.slider("Zoom", 0.25, 4.0, step=0.05, format="%.2f×", key="portrait_zoom")
@@ -556,7 +571,7 @@ if result and want_image and result.get("image"):
                 if result.get("cutout"):
                     portrait_cache.write_bytes(result["cutout"])
                     portrait_cache.with_suffix(".json").write_text(result["cutout_metadata"])
-                if result.get("background_engine") == "cloudinary":
+                if result.get("background_engine") in ("cloudinary", "bgclear"):
                     summary = render_creative(
                         portrait_cache, result["details"], output_path, framing, portrait_cache, broker, pre_cut=True,
                     )
