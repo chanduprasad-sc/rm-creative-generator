@@ -1,15 +1,20 @@
-"""Best-effort metadata-only logging. Never send portraits or creative details."""
+"""Best-effort logging of usage and approved creative fields, never raw inputs or portraits."""
 import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
 import requests
 
+CREATIVE_FIELDS = (
+    "rm_name", "branch", "bm", "ch", "sh", "rh", "zh", "am", "zm",
+    "total_runs", "total_fees", "reward_points", "ftd_runs", "ftd_subscription",
+)
+
 
 def record_event(state, endpoint, token, *, action="generate", broker="", status="success",
                  images=0, captions=0, error_code="", duration_ms=0,
                  output_mode=None, input_tokens=None, output_tokens=None, cost_inr=None,
-                 slack_channel_id=None):
+                 slack_channel_id=None, creative_details=None):
     if not endpoint or not token:
         return False
     state.setdefault("usage_session_id", str(uuid4()))
@@ -26,6 +31,19 @@ def record_event(state, endpoint, token, *, action="generate", broker="", status
                      output_tokens=output_tokens, cost_inr=cost_inr)
     if action == "generate" and slack_channel_id:
         event["slack_channel_id"] = slack_channel_id
+    if action == "generate" and creative_details:
+        fields = {}
+        for name in CREATIVE_FIELDS:
+            value = creative_details.get(name)
+            if name == "total_runs":
+                if type(value) is int and 0 <= value <= 2**53 - 1:
+                    fields[name] = value
+                elif type(value) is int and value >= 0:
+                    fields[name] = str(value)[:100]
+            elif isinstance(value, str) and value.strip():
+                fields[name] = value.strip()[:100]
+        if fields:
+            event["creative_details"] = fields
     # Bounded session-local retry queue. Stable event IDs let the receiver deduplicate.
     queue = state.setdefault("usage_pending", [])
     queue.append(event)

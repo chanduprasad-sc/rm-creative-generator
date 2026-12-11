@@ -463,6 +463,7 @@ if submitted:
     usage_started = time.monotonic()
     usage_status, usage_error = "failure", "validation"
     usage_images = usage_captions = 0
+    usage_details = None
     if not want_image and not want_caption:
         st.error("Select at least one output: image or caption.")
     elif want_image and photo is None and pasted_photo is None:
@@ -494,12 +495,17 @@ if submitted:
             except Exception as exc:
                 usage_error = "unexpected_error"
                 st.error(f"Unexpected error: {exc}")
+            parsed = st.session_state.get("parsed_details", {})
+            if (parsed.get("text") == details_text.strip() and parsed.get("model") == selected_model
+                    and parsed.get("broker") == broker):
+                usage_details = parsed.get("details")
     attempt_usage = st.session_state["last_claude_usage"] or {}
     if st.session_state["last_usage_reused"] or usage_error == "validation":
         attempt_usage = {"input": 0, "output": 0, "cost": 0}
     output_mode = {(True, True): "Image + caption", (True, False): "Image only",
                    (False, True): "Caption only", (False, False): "No output selected"}
     track_usage(status=usage_status, images=usage_images, captions=usage_captions,
+                creative_details=usage_details,
                 output_mode=output_mode[(want_image, want_caption)],
                 input_tokens=attempt_usage.get("input"), output_tokens=attempt_usage.get("output"),
                 cost_inr=attempt_usage.get("cost"), error_code=usage_error,
@@ -605,7 +611,7 @@ if show_results:
 
 with st.container(key="studio_footer"):
     st.html('<hr class="studio-footer">')
-    st.caption("Usage counts are logged privately when enabled. Photos and pasted details are not logged.")
+    st.caption("When tracking is enabled, submitted creative details and usage are saved to the private team Sheet. Photos and raw pasted text are not saved there.")
 
 if "last_claude_usage" in st.session_state:
     with st.expander("Claude usage · latest attempt", expanded=False):
