@@ -24,7 +24,7 @@ from bgclear_cutout import remove_background as bgclear_remove_background
 from cloudinary_cutout import remove_background as cloudinary_remove_background
 from creative_core import (
     ALLOWED_SUFFIXES, APP_DIR, CAPTION_VARIATIONS, CONTESTS, MAX_UPLOAD_BYTES, CreativeError,
-    build_whatsapp_caption, extract_with_claude as extract_details, render_creative,
+    build_whatsapp_caption, extract_with_claude as extract_details, extract_with_freeai, render_creative,
 )
 
 
@@ -34,6 +34,8 @@ CLAUDE_MODELS = {
     DEFAULT_CLAUDE_MODEL: "Claude Haiku 5.5",
     "claude-sonnet-5-5": "Claude Sonnet 5.5",
 }
+FREEAI_MODEL = "freeai_auto"
+MODEL_LABELS = {**CLAUDE_MODELS, FREEAI_MODEL: "FreeAI (experimental)"}
 
 def secret(name: str, default: str = "") -> str:
     try:
@@ -133,7 +135,13 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
         details = cached["details"]
         st.session_state["last_usage_reused"] = True
     else:
-        details = extract_with_claude(normalized_text, broker, require_runs=False, model=model)
+        if model == "freeai_auto":
+            details = extract_with_freeai(
+                normalized_text, broker, False,
+                api_key=secret("FREEAI_API_KEY") or os.environ.get("FREEAI_API_KEY", "").strip(),
+            )
+        else:
+            details = extract_with_claude(normalized_text, broker, require_runs=False, model=model)
         st.session_state["parsed_details"] = {"text": normalized_text, "model": model, "broker": broker, "details": details}
     if want_image and broker == "HDFC" and details.get("total_runs") is None:
         raise CreativeError("Please include the total runs to generate an HDFC image.")
@@ -340,10 +348,14 @@ with st.container(key="output_controls"):
     want_caption = output_options[1].checkbox("Generate caption", value=True, key="want_caption")
     st.caption("A photo is only needed when generating an image.")
 
-with st.expander("AI model · optional", expanded=False):
-    selected_model = st.selectbox("Model for reading details", list(CLAUDE_MODELS),
-                                  format_func=CLAUDE_MODELS.__getitem__, key="creative_claude_model")
-    st.caption("Haiku is the default. Try Sonnet if Haiku misreads your details; this won’t change photo quality.")
+freeai_ready = bool(secret("FREEAI_API_KEY") or os.environ.get("FREEAI_API_KEY", "").strip())
+selected_model = st.radio(
+    "AI Model", (*CLAUDE_MODELS, FREEAI_MODEL) if freeai_ready else tuple(CLAUDE_MODELS),
+    index=0, format_func=MODEL_LABELS.__getitem__, horizontal=True, key="creative_text_model",
+    help="Reads the pasted details. Does not affect photo processing.",
+)
+if selected_model == FREEAI_MODEL:
+    st.caption("FreeAI sends the pasted text to an external provider. Use only dummy or organization-approved details.")
 
 photo = None
 pasted_photo = None
@@ -527,6 +539,8 @@ if submitted:
     attempt_usage = st.session_state["last_claude_usage"] or {}
     if st.session_state["last_usage_reused"] or usage_error == "validation":
         attempt_usage = {"input": 0, "output": 0, "cost": 0}
+    elif selected_model == FREEAI_MODEL:
+        attempt_usage = {"cost": 0}  # No Claude call for this route.
     output_mode = {(True, True): "Image + caption", (True, False): "Image only",
                    (False, True): "Caption only", (False, False): "No output selected"}
     track_usage(status=usage_status, images=usage_images, captions=usage_captions,
@@ -644,8 +658,8 @@ with st.container(key="studio_footer"):
 if "last_claude_usage" in st.session_state:
     with st.expander("Claude usage · latest attempt", expanded=False):
         last_model = st.session_state.get("last_claude_model")
-        if last_model in CLAUDE_MODELS:
-            st.caption(CLAUDE_MODELS[last_model])
+        if last_model in MODEL_LABELS:
+            st.caption(MODEL_LABELS[last_model])
         usage = st.session_state["last_claude_usage"]
         if usage is not None:
             st.write(f"{usage['input'] + usage['output']:,} tokens ({usage['input']:,} input · {usage['output']:,} output)")
@@ -656,5 +670,7 @@ if "last_claude_usage" in st.session_state:
                 st.caption("Cost estimate unavailable for this model, request or exchange-rate setting.")
         elif st.session_state.get("last_usage_reused"):
             st.write("Reused details: 0 new tokens · ₹0.00")
+        elif last_model == FREEAI_MODEL:
+            st.caption("No Claude call was made.")
         else:
             st.caption("No token usage was reported for this attempt.")
