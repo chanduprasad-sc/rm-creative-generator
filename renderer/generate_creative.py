@@ -426,7 +426,7 @@ def make_gradient(size: tuple[int, int], colors: tuple[str, str]) -> Image.Image
     return Image.alpha_composite(image.convert("RGBA"), glow.filter(ImageFilter.GaussianBlur(28))).convert("RGB")
 
 
-PORTRAIT_CACHE_VERSION = 5
+PORTRAIT_CACHE_VERSION = 6
 
 
 def clean_portrait_edges(cutout: Image.Image) -> Image.Image:
@@ -533,6 +533,12 @@ def remove_portrait_background(source: Image.Image) -> Image.Image:
     return clean_portrait_edges(cutout)
 
 
+def plausible_face(face: tuple[int, int, int, int], subject_top: int, subject_height: int) -> bool:
+    """Reject small face-like patterns too far down the foreground to be the head."""
+    _, y, w, h = face
+    return w > 0 and h > 0 and y + h / 2 - subject_top <= max(1.65 * h, .18 * subject_height)
+
+
 def detect_face_box(source: Image.Image) -> tuple[int, int, int, int] | None:
     """Find a frontal or profile face in the upper foreground."""
     try:
@@ -545,6 +551,9 @@ def detect_face_box(source: Image.Image) -> tuple[int, int, int, int] | None:
     rgb = np.asarray(preview.convert("RGB"))
     gray = cv2.equalizeHist(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY))
     alpha = np.asarray(preview.getchannel("A"))
+    foreground = preview.getchannel("A").point(lambda value: 255 if value > 48 else 0).getbbox()
+    if foreground is None:
+        return None
     faces = []
     for model, mirrored in (("frontalface_default", False), ("profileface", False), ("profileface", True)):
         detector = cv2.CascadeClassifier(cv2.data.haarcascades + f"haarcascade_{model}.xml")
@@ -554,7 +563,8 @@ def detect_face_box(source: Image.Image) -> tuple[int, int, int, int] | None:
         for x, y, w, h in detector.detectMultiScale(view, scaleFactor=1.08, minNeighbors=5, minSize=(24, 24)):
             if mirrored:
                 x = preview.width - x - w
-            if np.mean(alpha[y:y+h, x:x+w] > 64) >= 0.55:
+            if (plausible_face((x, y, w, h), foreground[1], foreground[3] - foreground[1])
+                    and np.mean(alpha[y:y+h, x:x+w] > 64) >= 0.55):
                 faces.append((x, y, w, h))
         if faces and model == "frontalface_default":
             break
@@ -617,7 +627,7 @@ def fit_portrait(
     if subject_box is None:
         raise ValueError("background removal could not detect a person in the RM image")
     portrait = portrait.crop(subject_box)
-    if face is not None:
+    if face is not None and plausible_face(face, subject_box[1], portrait.height):
         face_x, face_y, face_w, face_h = face
         center_x = face_x + face_w / 2 - subject_box[0]
         center_y = face_y + face_h / 2 - subject_box[1]
@@ -646,6 +656,8 @@ def fit_portrait(
         (1 / scale, 0, -offset[0] / scale, 0, 1 / scale, -offset[1] / scale),
         resample=Image.Resampling.BICUBIC,
     )
+    if zoom == 1.0 and shift_x == 0.0 and shift_y == 0.0 and visible.getchannel("A").getextrema()[1] <= 24:
+        raise ValueError("No visible subject in the photo frame. Try a closer portrait or another background removal engine.")
     return visible, (0, 0)
 
 
