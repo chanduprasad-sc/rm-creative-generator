@@ -1,25 +1,63 @@
 {
-  "All runs": {
+  "Slab 1": {
     "broker": "HDFC",
     "contest": "HDFC Year End Bonanza",
     "min_runs": 0,
-    "max_runs": null,
-    "reference_size": [1000, 1192],
-    "template": "hdfc-year-end-bonanza.png",
-    "photo_box": [79, 391, 370, 686],
-    "photo_radius": 5,
+    "max_runs": 100,
+    "reference_size": [1000, 1123],
+    "template": "hdfc-year-end-slab-1.png",
+    "photo_box": [46, 335, 363, 637],
+    "photo_radius": 14,
     "photo_shape": "rectangle",
     "photo_background": "template",
     "clear_boxes": [],
     "fee_format": "raw",
-    "name": {"xy": [75, 770], "max_width": 365, "font_size": 60, "font": "display", "color": "#FFFFFF", "anchor": "lm", "stroke": 0, "shadow": [2, 4], "shadow_color": "#27130F", "max_lines": 2},
-    "metadata": {"start": [75, 884], "bottom": 1070, "max_width": 365, "font_size": 29, "line_height": 61, "color": "#FFFFFF", "font": "bold", "uppercase": true, "order": ["branch", "bm", "ch", "sh", "rh", "zh", "reward_points"]},
+    "name": {"xy": [46, 729], "max_width": 381, "font_size": 63, "font": "display", "color": "#F3C536", "anchor": "lm", "stroke": 0, "shadow": [1, 6], "shadow_color": "#0F2030", "max_lines": 2},
+    "metadata": {"start": [46, 807], "bottom": 990, "max_width": 380, "font_size": 28, "line_height": 56, "color": "#FFFFFF", "font": "bold", "uppercase": true, "order": ["branch", "rh", "ch", "bm", "sh", "zh", "reward_points"]},
     "optional_metric_clear": {
-      "total_fees": [[552, 670, 858, 728], [635, 631, 782, 650]]
+      "total_fees": [[553, 737, 870, 796], [627, 690, 794, 707]]
     },
     "values": {
-      "total_runs": {"xy": [705, 548], "max_width": 390, "font_size": 175, "font": "run", "color": "#F5CA35", "stroke": 0, "shadow": [3, 11], "shadow_color": "#380605"},
-      "total_fees": {"xy": [710, 778], "max_width": 390, "font_size": 94, "font": "display", "color": "#FFFFFF", "stroke": 0, "shadow": [2, 6], "shadow_color": "#380605"}
+      "total_runs": {"xy": [710, 586], "max_width": 377, "font_size": 162, "font": "run", "color": "#F5CA35", "stroke": 0, "shadow": [3, 11], "shadow_color": "#0D3049"},
+      "total_fees": {"xy": [710, 851], "max_width": 372, "font_size": 73, "font": "display", "color": "#FFFFFF", "stroke": 0, "shadow": [2, 6], "shadow_color": "#0D3049"}
+    }
+  },
+  "Mid Slab": {
+    "broker": "HDFC",
+    "contest": "HDFC Year End Bonanza",
+    "min_runs": 101,
+    "max_runs": 600,
+    "reference_size": [1000, 970],
+    "template": "hdfc-year-end-mid.png",
+    "photo_box": [94, 339, 437, 542],
+    "photo_radius": 6,
+    "photo_background": "template",
+    "fee_format": "raw",
+    "name": {"xy": [73, 622], "max_width": 463, "font_size": 42, "font": "bold", "color": "#FFFFFF", "anchor": "lm", "stroke": 0, "max_lines": 2},
+    "metadata": {"start": [75, 693], "bottom": 771, "max_width": 641, "font_size": 22, "line_height": 35, "color": "#FFFFFF", "font": "bold", "uppercase": true, "order": ["bm", "ch", "rh", "branch", "sh", "zh", "reward_points"], "rows": [["bm", "ch"], ["rh", "branch"], ["sh", "zh"], ["reward_points"]]},
+    "optional_metric_clear": {"total_fees": [[421, 824, 553, 855]]},
+    "values": {
+      "total_runs": {"xy": [306, 841], "max_width": 122, "font_size": 37, "font": "bold", "color": "#1D330B", "stroke": 0},
+      "total_fees": {"xy": [697, 841], "max_width": 221, "font_size": 37, "font": "bold", "color": "#1D330B", "stroke": 0}
+    }
+  },
+  "Highest Slab": {
+    "broker": "HDFC",
+    "contest": "HDFC Year End Bonanza",
+    "min_runs": 601,
+    "max_runs": null,
+    "reference_size": [1000, 912],
+    "template": "hdfc-year-end-highest.png",
+    "photo_box": [94, 339, 438, 542],
+    "photo_radius": 6,
+    "photo_background": "template",
+    "fee_format": "raw",
+    "name": {"xy": [75, 640], "max_width": 430, "font_size": 42, "font": "bold", "color": "#FFFFFF", "anchor": "lm", "stroke": 0, "max_lines": 2},
+    "metadata": {"start": [75, 695], "bottom": 765, "max_width": 540, "font_size": 22, "line_height": 35, "color": "#FFFFFF", "font": "bold", "uppercase": true, "order": ["branch", "bm", "ch", "rh", "sh", "zh", "reward_points"], "rows": [["branch"], ["bm", "ch"], ["rh", "sh", "zh"], ["reward_points"]]},
+    "optional_metric_clear": {"total_fees": [[490, 810, 749, 837]]},
+    "values": {
+      "total_runs": {"xy": [335, 827], "max_width": 117, "font_size": 31, "font": "bold", "color": "#FFFFFF", "stroke": 0, "anchor": "lm"},
+      "total_fees": {"xy": [748, 825], "max_width": 192, "font_size": 31, "font": "bold", "color": "#1D330B", "stroke": 0, "anchor": "lm"}
     }
   },
   "SMC": {
@@ -34,7 +72,7 @@
     "photo_background": "template",
     "clear_boxes": [],
     "fee_format": "raw",
-    "name": {"xy": [543, 1108], "max_width": 850, "font_size": 52, "font": "bold", "color": "#EFCA7A", "anchor": "mm", "stroke": 0, "max_lines": 2},
+    "name": {"xy": [543, 1108], "max_width": 820, "font_size": 48, "font": "regular", "color": "#EFCA7A", "anchor": "mm", "stroke": 0, "max_lines": 2},
     "metadata": {"start": [543, 1168], "bottom": 1250, "max_width": 850, "font_size": 25, "line_height": 45, "color": "#FFFFFF", "font": "regular", "uppercase": false, "anchor": "mm", "order": ["bm", "am", "zm", "branch", "reward_points"], "rows": [["bm", "am"], ["zm", "branch"], ["reward_points"]]},
     "optional_metric_clear": {"total_fees": [[240, 1260, 848, 1375]]},
     "values": {
