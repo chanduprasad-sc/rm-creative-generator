@@ -107,6 +107,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--portrait-y", type=float, default=0.0, help="Vertical shift as a fraction of the photo frame")
     parser.add_argument("--portrait-cache", type=Path, help="Session-local prepared cutout and face metadata for quick reframing")
     parser.add_argument("--pre-cut", action="store_true", help="Input already has a transparent background")
+    parser.add_argument("--portrait-preview", action="store_true", help="Output only the framed portrait")
     parser.add_argument(
         "--gradient",
         choices=sorted(GRADIENT_PALETTES),
@@ -763,6 +764,15 @@ def main() -> int:
         args.portrait_cache,
         args.pre_cut,
     )
+    if args.portrait_preview:
+        output = args.output
+        if output is None:
+            raise ValueError("Portrait preview requires --output")
+        preview = canvas.crop(tuple(layout["photo_box"]))
+        preview.thumbnail((640, 640), Image.Resampling.LANCZOS)
+        preview.save(output, format="PNG")
+        print(json.dumps({"slab": slab}))
+        return 0
 
     supplied = {
         "total_runs": args.total_runs.strip() if args.total_runs is not None else None,

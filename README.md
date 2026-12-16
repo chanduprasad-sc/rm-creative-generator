@@ -2,7 +2,7 @@
 
 The first question in the app is **Choose broker: HDFC or SMC**.
 
-- **HDFC — Year End Bonanza:** The artwork is selected automatically: Slab 1 for 0–100 runs, Mid Slab for 101–600, and Highest Slab for 601+. All three show RM name, BM, CH, RH, Runs and Fees in that order. Additional supported details (such as Branch, SH, ZH, FTD figures and Reward Points) appear below when supplied; missing fields are omitted.
+- **HDFC — Year End Bonanza:** The artwork is selected automatically: Slab 1 for 0–100 runs, Mid Slab for 101–600, and Highest Slab for 601+. All three show RM name, BM, CH, RH, Runs and Fees in that order. On Mid and Highest, additional supplied details appear in compact rows directly under the RM name and above Runs and Fees. On Slab 1 they remain in the footer. Missing fields are omitted.
 - **SMC — Rain of Rewards:** Template1B_SMC.png is the blank; Template1_SMC.png is the reference. One SMC template is supplied, with no run-based rules. SMC does not require runs.
 
 ## Update an existing app
@@ -116,7 +116,7 @@ See [analytics/SETUP.md](analytics/SETUP.md) for the private Google Sheet receiv
 
 ## Output controls
 
-Under **Outputs**, **Generate image** and **Generate caption** are checked by default. Uncheck either to produce only the other output, then click **Generate selected outputs**. At least one output must be selected.
+Under **Outputs**, **Generate image** and **Generate caption** are checked by default. Uncheck either to produce only the other output. Paste the details and click **Review details**. Correct any fields before generating; changing Runs updates the HDFC slab. For images, check **Preview portrait** first and update the preview after changing the crop. The final image reuses that cutout. Caption-only requests skip photo processing.
 
 - **Both:** extracts the details once, renders the PNG and builds the caption from the same details.
 - **Image only:** renders the PNG and does not build or display a caption.

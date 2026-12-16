@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import json
 import logging
 import os
@@ -124,11 +125,7 @@ def extract_with_claude(details_text: str, broker: str = "HDFC", require_runs: b
     )
 
 
-def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL, background_engine: str = "standard") -> dict[str, Any]:
-    if not want_image and not want_caption:
-        raise CreativeError("Select at least one output: image or caption.")
-    if want_image and not photo_bytes:
-        raise CreativeError("Please upload an RM photograph to generate an image.")
+def read_details(details_text, broker, model):
     normalized_text = details_text.strip()
     cached = st.session_state.get("parsed_details", {})
     if cached.get("text") == normalized_text and cached.get("model") == model and cached.get("broker") == broker:
@@ -143,6 +140,15 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
         else:
             details = extract_with_claude(normalized_text, broker, require_runs=False, model=model)
         st.session_state["parsed_details"] = {"text": normalized_text, "model": model, "broker": broker, "details": details}
+    return details
+
+
+def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL, background_engine: str = "standard", reviewed_details: dict | None = None, portrait_preview: bool = False) -> dict[str, Any]:
+    if not want_image and not want_caption:
+        raise CreativeError("Select at least one output: image or caption.")
+    if want_image and not photo_bytes:
+        raise CreativeError("Please upload an RM photograph to generate an image.")
+    details = reviewed_details if reviewed_details is not None else read_details(details_text, broker, model)
     if want_image and broker == "HDFC" and details.get("total_runs") is None:
         raise CreativeError("Please include the total runs to generate an HDFC image.")
     result = {
@@ -163,9 +169,11 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
         portrait_cache = temp_dir / "cutout.png"
         actual_engine = background_engine
         fallback_notice = None
-        previous = st.session_state.get("result", {})
-        reuse = (previous.get("source_photo") == photo_bytes and previous.get("cutout")
-                 and previous.get("background_engine", "standard") == background_engine)
+        previous = next((item for item in (st.session_state.get("portrait_review", {}), st.session_state.get("result", {}))
+                         if item.get("source_photo") == photo_bytes and item.get("cutout")
+                         and item.get("background_engine", "standard") == background_engine), {})
+        reuse = bool(previous)
+        render_options = {"portrait_preview": True} if portrait_preview else {}
         if reuse:
             portrait_cache.write_bytes(previous["cutout"])
             portrait_cache.with_suffix(".json").write_text(previous["cutout_metadata"])
@@ -178,7 +186,7 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
                     cloudinary_remove_background(photo_path, cutout_input, cloudinary_credentials())
                 else:
                     bgclear_remove_background(photo_path, cutout_input, bgclear_key())
-                summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True)
+                summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True, **render_options)
             except CreativeError as exc:
                 if background_engine != "bgclear" or not (
                     isinstance(exc, UnusableBgclearCutout)
@@ -189,11 +197,11 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
                     raise
                 # Use a new cache path so the Standard retry cannot reuse the bad cutout.
                 portrait_cache = temp_dir / "standard-cutout.png"
-                summary = render_creative(photo_path, details, output_path, None, portrait_cache, broker)
+                summary = render_creative(photo_path, details, output_path, None, portrait_cache, broker, **render_options)
                 actual_engine = "standard"
                 fallback_notice = "bgclear produced no usable portrait in the frame. Standard was used with automatic framing."
         else:
-            summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
+            summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker, **render_options)
         result.update({
             "image": output_path.read_bytes(),
             "details": details,
@@ -249,8 +257,26 @@ st.html("""
   .st-key-campaign_controls button { min-height: 2.5rem; }
   .studio-step { margin: .75rem 0 .1rem; }
   .studio-step h2 { margin: .25rem 0 0; padding: 0; font-size: clamp(1.45rem, 3vw, 1.85rem); letter-spacing: -.025em; }
-  .st-key-generate_outputs button, .st-key-download_creative button { min-height: 3rem; }
+  .st-key-review_input button, .st-key-download_creative button { min-height: 3rem; }
   .studio-footer { margin-top: .75rem; }
+  .studio-busy {
+    display:flex; align-items:center; gap:.9rem; padding:.85rem 1rem;
+    border-radius:.75rem; background:var(--secondary-background-color, rgba(128,128,128,.12));
+    animation:studio-enter 180ms cubic-bezier(.23,1,.32,1) both;
+  }
+  .studio-orbit {
+    flex:none; width:1.65rem; height:1.65rem; border-radius:50%;
+    border:2px solid color-mix(in srgb, currentColor 20%, transparent);
+    border-top-color:#d89521; border-right-color:#d89521;
+    animation:studio-spin 850ms linear infinite;
+  }
+  .studio-busy small { display:block; }
+  .studio-intro { animation:studio-enter 220ms cubic-bezier(.23,1,.32,1) both; }
+  @keyframes studio-spin { to { transform:rotate(1turn); } }
+  @keyframes studio-enter { from { opacity:.65; transform:translateY(3px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .studio-intro, .studio-busy, .studio-orbit { animation:none; }
+  }
 </style>
 <header class="studio-intro">
   <span class="studio-kicker">Basket Investing</span>
@@ -264,13 +290,25 @@ def section_heading(step: str, label: str) -> None:
     st.html(f'<div class="studio-step"><span class="studio-kicker">Step {step}</span><h2>{label}</h2></div>')
 
 
+@contextmanager
+def studio_busy(title: str, description: str):
+    """Show status for actual work, with no artificial delay."""
+    slot = st.empty()
+    slot.html(f'<div class="studio-busy" role="status"><span class="studio-orbit" aria-hidden="true"></span>'
+              f'<div><strong>{title}</strong><small>{description}</small></div></div>')
+    try:
+        yield
+    finally:
+        slot.empty()
+
+
 def start_fresh() -> None:
     state = st.session_state
     draft = state.get("creative_draft", 0)
     for key in (
-        "result", "parsed_details", "pasted_portrait",
+        "result", "parsed_details", "pasted_portrait", "portrait_review",
         "background_engine_choice",
-        "last_claude_usage", "last_claude_model", "last_usage_reused",
+        "last_claude_usage", "last_claude_model", "last_usage_reused", "review_usage",
         f"portrait_clipboard_{draft}", f"portrait_upload_{draft}",
         *(f"creative_details_{broker}_{draft}" for broker in CONTESTS),
     ):
@@ -299,6 +337,10 @@ def reset_photo_framing() -> None:
     st.session_state["portrait_zoom"] = 1.0
     st.session_state["portrait_x"] = 0
     st.session_state["portrait_y"] = 0
+
+
+def reset_result_framing() -> None:
+    st.session_state.update(result_zoom=1.0, result_x=0, result_y=0)
 
 
 def keep_broker_selected():
@@ -357,7 +399,7 @@ framing = {
     "y": st.session_state["portrait_y"] / 100,
 }
 
-section_heading("02", "Build your creative")
+section_heading("02", "Prepare your creative")
 with st.container(key="output_controls"):
     st.markdown("**What do you want to generate?**")
     output_options = st.columns(2)
@@ -452,18 +494,11 @@ if pasted_photo is not None:
         border-inline-start: 3px solid #20A57A;
         animation:photo-ready 220ms ease-out both;
       }
-      .st-key-generate_outputs button {
-        background:#087652; border-color:#087652; color:#fff;
-      }
-      .st-key-generate_outputs button:hover { background:#065F46; }
-      .st-key-generate_outputs button:focus-visible {
-        outline:2px solid white; outline-offset:-4px;
-      }
       @keyframes photo-ready { from { opacity:0.72; transform:translateY(4px); } }
       @media (prefers-reduced-motion: reduce) { .st-key-pasted_photo_ready { animation:none; } }
     </style>""")
 
-with st.form(f"creative_form_{broker}_{draft}"):
+with st.container(key="review_input"):
     details_text = st.text_area(
         "RM and performance details",
         key=f"creative_details_{broker}_{draft}",
@@ -486,21 +521,129 @@ with st.form(f"creative_form_{broker}_{draft}"):
             "Subs fees: 1400"
         ),
     )
-    with st.container(key="generate_outputs"):
-        generate_label = (
-            "Generate image & caption" if want_image and want_caption
-            else "Generate image" if want_image
-            else "Generate caption" if want_caption
-            else "Generate"
-        )
-        submitted = st.form_submit_button(
-            generate_label, type="primary", use_container_width=True,
-            disabled=not (want_image or want_caption),
-        )
+    read_requested = st.button("Review details", type="primary", use_container_width=True)
+
+if read_requested:
+    if len(details_text.strip()) < 3:
+        st.error("Please enter the RM name and creative details.")
+    else:
+        previous_review = st.session_state.get("parsed_details", {})
+        st.session_state["last_claude_usage"] = None
+        try:
+            with studio_busy("Reading campaign details", "You can correct any field before generating."):
+                read_details(details_text, broker, selected_model)
+            if st.session_state["parsed_details"] is not previous_review:
+                st.session_state.pop("result", None)
+                st.session_state.pop("portrait_review", None)
+                st.session_state["review_revision"] = st.session_state.get("review_revision", 0) + 1
+                st.session_state["review_usage"] = st.session_state["last_claude_usage"]
+        except CreativeError as exc:
+            st.error(str(exc))
+
+photo_bytes = photo.getvalue() if want_image and photo is not None else None
+suffix = Path(photo.name).suffix.lower() if photo_bytes else ".png"
+if pasted_photo is not None:
+    photo_bytes, suffix = pasted_photo
+valid_photo = bool(photo_bytes and suffix in ALLOWED_SUFFIXES and len(photo_bytes) <= MAX_UPLOAD_BYTES)
+review = st.session_state.get("parsed_details", {})
+reviewed_details = None
+submitted = False
+effective_engine = background_engine
+if (review.get("text"), review.get("broker"), review.get("model")) == (details_text.strip(), broker, selected_model):
+    section_heading("03", "Review and generate")
+    st.caption("Check what the app read. Your edits will be used for both the image and caption.")
+    st.caption("If you change the pasted text above, click Review details again to read the new text.")
+    labels = {
+        "rm_name": "RM name", "bm": "BM", "ch": "CH", "rh": "RH", "total_runs": "Runs",
+        "total_fees": "Fees", "branch": "Branch", "sh": "SH", "zh": "ZH", "am": "AM", "zm": "ZM",
+        "ftd_runs": "FTD runs", "ftd_subscription": "FTD subscription", "reward_points": "Reward points",
+    }
+    primary = ("rm_name", "bm", "ch", "rh", "total_runs", "total_fees") if broker == "HDFC" else (
+        "rm_name", "bm", "am", "zm", "branch", "total_fees")
+    revision = st.session_state.get("review_revision", 0)
+    reviewed_details = {}
+
+    def edit_fields(keys):
+        fields = st.columns(2)
+        for index, key in enumerate(keys):
+            value = review["details"].get(key)
+            reviewed_details[key] = fields[index % 2].text_input(
+                labels[key], value="" if value is None else str(value), key=f"review_{draft}_{revision}_{key}",
+            ).strip() or None
+
+    edit_fields(primary)
+    additional = [key for key in labels if key not in primary]
+    with st.expander("Additional details", expanded=any(review["details"].get(key) is not None for key in additional)):
+        edit_fields(additional)
+    raw_runs = (reviewed_details["total_runs"] or "").replace(",", "")
+    runs_valid = not raw_runs or bool(re.fullmatch(r"[0-9]{1,15}", raw_runs))
+    reviewed_details["total_runs"] = int(raw_runs) if raw_runs and runs_valid else None
+    fields_ready = bool(reviewed_details["rm_name"] and runs_valid and
+                        (not want_image or broker != "HDFC" or reviewed_details["total_runs"] is not None))
+    if not reviewed_details["rm_name"]:
+        st.caption("Enter the RM name to continue.")
+    if not runs_valid:
+        st.warning("Enter Runs as a non-negative whole number.")
+    elif broker == "HDFC" and reviewed_details["total_runs"] is not None:
+        runs = reviewed_details["total_runs"]
+        slab_path = APP_DIR / "references/template-layouts.json"
+        layouts = json.loads(slab_path.read_text(encoding="utf-8"))
+        slab_name = next(name for name, layout in layouts.items() if layout["broker"] == "HDFC"
+                         and layout["min_runs"] <= runs and (layout["max_runs"] is None or runs <= layout["max_runs"]))
+        st.info(f"Selected template: **{slab_name}**")
+    elif broker == "HDFC" and want_image:
+        st.caption("Add Runs to select the HDFC template.")
+
+    if want_image and not valid_photo:
+        st.caption("Add a JPG, PNG or WEBP photo up to 12 MB to preview and generate.")
+    if want_image and valid_photo and fields_ready:
+        with st.expander("Preview and adjust the portrait", expanded=True):
+            st.caption("Check the crop before making the final poster. Updating the crop reuses the prepared photo.")
+            st.slider("Preview zoom", .25, 4., step=.05, format="%.2f×", key="portrait_zoom")
+            st.slider("Preview left / right", -150, 150, step=1, key="portrait_x")
+            st.slider("Preview up / down", -150, 150, step=1, key="portrait_y")
+            st.button("Reset preview framing", on_click=reset_photo_framing)
+            framing = {"zoom": st.session_state["portrait_zoom"], "x": st.session_state["portrait_x"] / 100,
+                       "y": st.session_state["portrait_y"] / 100}
+            preview_key = (broker, reviewed_details["total_runs"], background_engine, framing)
+            saved_preview = st.session_state.get("portrait_review", {})
+            current_preview = saved_preview.get("source_photo") == photo_bytes and saved_preview.get("preview_key") == preview_key
+            if st.button("Preview portrait" if not saved_preview else "Update portrait preview"):
+                try:
+                    fallback_notice = (saved_preview.get("background_fallback_notice")
+                                       if background_engine == "bgclear" and saved_preview.get("source_photo") == photo_bytes else None)
+                    with studio_busy("Preparing the portrait", "Removing the background and fitting the photo to the template."):
+                        draft_preview = generate(photo_bytes, suffix, details_text, framing, broker, True, False,
+                                                 background_engine="standard" if fallback_notice else background_engine,
+                                                 reviewed_details=reviewed_details,
+                                                 portrait_preview=True)
+                    if fallback_notice:
+                        draft_preview["background_fallback_notice"] = fallback_notice
+                    draft_preview["used_automatic_framing"] = bool(draft_preview.get("background_fallback_notice")
+                                                                   and not fallback_notice)
+                    draft_preview["preview_key"] = preview_key
+                    st.session_state["portrait_review"] = saved_preview = draft_preview
+                    current_preview = True
+                except CreativeError as exc:
+                    st.error(str(exc))
+            if current_preview:
+                if saved_preview.get("background_fallback_notice"):
+                    st.warning(saved_preview["background_fallback_notice"])
+                if saved_preview.get("used_automatic_framing"):
+                    framing = None
+                effective_engine = saved_preview["background_engine"]
+                st.image(saved_preview["image"], width=340, caption="Framed portrait preview")
+            else:
+                st.caption("Preview the current crop before generating.")
+    else:
+        current_preview = False
+    generate_label = "Generate image & caption" if want_image and want_caption else "Generate image" if want_image else "Generate caption"
+    submitted = st.button(generate_label, type="primary", use_container_width=True,
+                          disabled=not fields_ready or not (want_image or want_caption) or (want_image and not current_preview))
 
 if submitted:
     st.session_state["last_claude_model"] = selected_model
-    st.session_state["last_claude_usage"] = None
+    st.session_state["last_claude_usage"] = st.session_state.pop("review_usage", None)
     st.session_state["last_usage_reused"] = False
     usage_started = time.monotonic()
     usage_status, usage_error = "failure", "validation"
@@ -529,11 +672,18 @@ if submitted:
             st.error("Choose a non-empty photograph that is 12 MB or smaller.")
         else:
             try:
-                with st.spinner("Generating your selected outputs…"):
-                    st.session_state["result"] = generate(
+                with studio_busy("Creating your outputs", "Composing the poster and caption you selected."):
+                    new_result = generate(
                         photo_bytes, suffix, details_text, framing, broker, want_image, want_caption,
-                        model=selected_model, background_engine=background_engine,
+                        model=selected_model, background_engine=effective_engine, reviewed_details=reviewed_details,
                     )
+                    if want_image and saved_preview.get("background_fallback_notice"):
+                        new_result["background_fallback_notice"] = saved_preview["background_fallback_notice"]
+                    st.session_state["result"] = new_result
+                    applied = framing or {}
+                    st.session_state.update(result_zoom=applied.get("zoom", 1.0),
+                                            result_x=round(applied.get("x", 0) * 100),
+                                            result_y=round(applied.get("y", 0) * 100))
                     usage_status, usage_error = "success", ""
                     usage_images = int(bool(st.session_state["result"].get("image")))
                     usage_captions = int(bool(st.session_state["result"].get("caption")))
@@ -546,7 +696,7 @@ if submitted:
             parsed = st.session_state.get("parsed_details", {})
             if (parsed.get("text") == details_text.strip() and parsed.get("model") == selected_model
                     and parsed.get("broker") == broker):
-                usage_details = parsed.get("details")
+                usage_details = reviewed_details
             if usage_status == "failure":
                 failure_reason = (
                     "details_extraction" if usage_details is None else
@@ -575,7 +725,7 @@ if caption_variant is not None:
     caption = build_whatsapp_caption(result["details"], result["broker"], variant=caption_variant)
 show_results = result and ((want_image and result.get("image")) or caption)
 if show_results:
-    section_heading("03", "Your results")
+    section_heading("04", "Your results")
 if result and want_image and result.get("image"):
     st.subheader("Campaign image")
     if result.get("background_fallback_notice"):
@@ -586,16 +736,16 @@ if result and want_image and result.get("image"):
         st.caption("Background removed with bgclear (free preview)")
     preview = st.empty()
     with st.expander("Adjust photo", expanded=False):
-        st.slider("Zoom", 0.25, 4.0, step=0.05, format="%.2f×", key="portrait_zoom")
-        st.slider("Move left / right", -150, 150, step=1, key="portrait_x")
-        st.slider("Move up / down", -150, 150, step=1, key="portrait_y")
-        framing = {"zoom": st.session_state["portrait_zoom"], "x": st.session_state["portrait_x"] / 100, "y": st.session_state["portrait_y"] / 100}
+        st.slider("Zoom", 0.25, 4.0, step=0.05, format="%.2f×", key="result_zoom")
+        st.slider("Move left / right", -150, 150, step=1, key="result_x")
+        st.slider("Move up / down", -150, 150, step=1, key="result_y")
+        framing = {"zoom": st.session_state["result_zoom"], "x": st.session_state["result_x"] / 100, "y": st.session_state["result_y"] / 100}
         controls = st.columns(2)
         apply_framing = controls[0].button("Update photo", type="primary", use_container_width=True)
-        reset_framing = controls[1].button("Reset framing", on_click=reset_photo_framing, use_container_width=True)
+        reset_framing = controls[1].button("Reset framing", on_click=reset_result_framing, use_container_width=True)
     if (apply_framing or reset_framing) and result.get("source_photo"):
         try:
-            with st.spinner("Updating photo framing…"), tempfile.TemporaryDirectory(prefix="rm-reframe-") as temp_name:
+            with studio_busy("Adjusting the portrait", "Reusing your cutout with the new framing."), tempfile.TemporaryDirectory(prefix="rm-reframe-") as temp_name:
                 temp_dir = Path(temp_name)
                 photo_path = temp_dir / f"portrait{result['source_suffix']}"
                 photo_path.write_bytes(result["source_photo"])
