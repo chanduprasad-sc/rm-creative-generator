@@ -34,9 +34,8 @@
     "photo_radius": 6,
     "photo_background": "template",
     "fee_format": "raw",
-    "name": {"xy": [73, 622], "max_width": 463, "font_size": 42, "font": "bold", "color": "#FFFFFF", "anchor": "lm", "stroke": 0, "max_lines": 2},
-    "metadata": {"start": [75, 684], "bottom": 771, "max_width": 500, "font_size": 22, "line_height": 36, "color": "#FFFFFF", "font": "bold", "uppercase": true, "order": ["bm", "ch", "rh"]},
-    "extra_metadata": {"start": [75, 913], "bottom": 955, "max_width": 850, "font_size": 16, "line_height": 18, "color": "#FFFFFF", "font": "bold", "uppercase": true},
+    "name": {"xy": [75, 626], "max_width": 610, "font_size": 42, "font": "bold", "color": "#FFFFFF", "anchor": "lm", "stroke": 0, "max_lines": 2},
+    "metadata": {"start": [75, 693], "bottom": 789, "max_width": 650, "font_size": 22, "line_height": 35, "color": "#FFFFFF", "font": "bold", "uppercase": true, "highlight_reward": false, "order": ["bm", "ch", "rh", "sh", "branch", "zh", "am", "zm", "ftd_runs", "ftd_subscription", "reward_points"], "rows": [["bm", "ch"], ["rh", "sh", "branch"], ["zh", "am", "zm"], ["ftd_runs", "ftd_subscription", "reward_points"]]},
     "optional_metric_clear": {"total_fees": [[421, 824, 553, 855]]},
     "values": {
       "total_runs": {"xy": [306, 841], "max_width": 122, "font_size": 37, "font": "bold", "color": "#1D330B", "stroke": 0},
@@ -54,9 +53,8 @@
     "photo_radius": 6,
     "photo_background": "template",
     "fee_format": "raw",
-    "name": {"xy": [75, 640], "max_width": 430, "font_size": 42, "font": "bold", "color": "#FFFFFF", "anchor": "lm", "stroke": 0, "max_lines": 2},
-    "metadata": {"start": [75, 686], "bottom": 765, "max_width": 500, "font_size": 22, "line_height": 36, "color": "#FFFFFF", "font": "bold", "uppercase": true, "order": ["bm", "ch", "rh"]},
-    "extra_metadata": {"start": [75, 874], "bottom": 901, "max_width": 850, "font_size": 15, "line_height": 14, "color": "#FFFFFF", "font": "bold", "uppercase": true},
+    "name": {"xy": [75, 635], "max_width": 550, "font_size": 42, "font": "bold", "color": "#FFFFFF", "anchor": "lm", "stroke": 0, "max_lines": 2},
+    "metadata": {"start": [75, 693], "bottom": 771, "max_width": 600, "font_size": 22, "line_height": 34, "color": "#FFFFFF", "font": "bold", "uppercase": true, "highlight_reward": false, "order": ["bm", "ch", "rh", "sh", "branch", "zh", "am", "zm", "ftd_runs", "ftd_subscription", "reward_points"], "rows": [["bm", "ch"], ["rh", "sh", "branch"], ["zh", "am", "zm"], ["ftd_runs", "ftd_subscription", "reward_points"]]},
     "optional_metric_clear": {"total_fees": [[490, 810, 749, 837]]},
     "values": {
       "total_runs": {"xy": [335, 827], "max_width": 117, "font_size": 31, "font": "bold", "color": "#FFFFFF", "stroke": 0, "anchor": "lm"},
