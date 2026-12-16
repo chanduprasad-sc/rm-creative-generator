@@ -384,7 +384,7 @@ def draw_metadata(draw: ImageDraw.ImageDraw, supplied: dict[str, str], spec: dic
             "anchor": spec.get("anchor", "lm"),
             "stroke": 0,
         }
-        if "reward_points" in row:
+        if "reward_points" in row and spec.get("highlight_reward", True):
             # Keep the optional reward line prominent while fitting all team rows.
             line_spec["color"] = "#241044"
             line_spec["font"] = "bold"
@@ -785,14 +785,13 @@ def main() -> int:
     draw = ImageDraw.Draw(canvas)
     draw_rm_name(draw, rm_name, layout["name"])
     rendered: list[str] = draw_metadata(draw, supplied, layout["metadata"])
-    unsupported: list[str] = [key for key in ("ftd_runs", "ftd_subscription") if supplied.get(key)]
+    unsupported: list[str] = []
     for key in ("total_runs", "total_fees", "reward_points"):
         value = supplied.get(key)
         if not value or key in rendered:
             continue
         spec = layout["values"].get(key)
         if spec is None:
-            unsupported.append(key)
             continue
         if key == "total_fees" and layout.get("fee_format") != "raw":
             value = normalize_fee_value(value)
@@ -800,7 +799,22 @@ def main() -> int:
         draw_fitted(draw, display_value, spec)
         rendered.append(key)
 
-    unsupported.extend(key for key in supplied if key not in rendered and key not in unsupported)
+    if "extra_metadata" in layout:
+        # Keep the six primary fields in order. Pack only supplied extras
+        # into the footer so missing values don't leave empty rows.
+        extras = [key for key in ("branch", "sh", "zh", "am", "zm", "ftd_runs", "ftd_subscription")
+                  if supplied.get(key) and key not in rendered]
+        rows = [extras[index:index + 3] for index in range(0, len(extras), 3)]
+        if supplied.get("reward_points") and "reward_points" not in rendered:
+            if rows and len(rows[-1]) < 3:
+                rows[-1].append("reward_points")
+            else:
+                rows.append(["reward_points"])
+        rendered.extend(draw_metadata(draw, supplied, {
+            **layout["extra_metadata"], "rows": rows, "order": [key for row in rows for key in row],
+            "highlight_reward": False,
+        }))
+    unsupported.extend(key for key in supplied if key not in rendered)
     output = args.output or automatic_output(args.output_dir, rm_name, runs, args.broker)
     output = output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
