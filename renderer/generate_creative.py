@@ -14,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 
 try:
-    from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 except ImportError as exc:
     raise SystemExit("Pillow is required. Install it with: python3 -m pip install Pillow") from exc
 
@@ -715,6 +715,9 @@ def place_portrait(
         mask_draw.ellipse((0, 0, width - 1, height - 1), fill=255)
     else:
         mask_draw.rounded_rectangle((0, 0, width - 1, height - 1), radius=radius, fill=255)
+    clipped_alpha = ImageChops.multiply(portrait.getchannel("A"), mask)
+    if sum(clipped_alpha.histogram()[96:]) < max(16, width * height * .005):
+        raise ValueError("No visible subject in the photo frame. Reset framing or try a closer portrait.")
     canvas.paste(fitted.convert("RGB"), (x1, y1), mask)
 
 
