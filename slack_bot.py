@@ -20,6 +20,7 @@ from usage_tracking import record_event
 LOG = logging.getLogger(__name__)
 BROKER_LINE = re.compile(r"\s*Broker\s*:\s*(HDFC|SMC)\s*", re.IGNORECASE)
 BARE_BROKER = re.compile(r"\s*(HDFC|SMC)\s*", re.IGNORECASE)
+OUTFIT_LINE = re.compile(r"\s*(?:Premium )?Outfit\s*:\s*(suit|blazer)\s*", re.IGNORECASE)
 CREATIVE_FIELD = re.compile(
     r"\s*(?:RM(?: name)?|relationship manager|branch(?: name)?|BM|AM|ZM|CH|ZH|RH|SH|"
     r"branch manager|area manager|zonal manager|cluster head|zonal head|regional head|state head|"
@@ -48,7 +49,7 @@ def parse_request(event, bot_user_id=None):
     else:
         legacy = BARE_BROKER.fullmatch(lines[0]) if lines else None
         broker_index, broker = 0, legacy[1].upper() if legacy else None
-    labeled_preamble = [line for line in lines[:broker_index] if CREATIVE_FIELD.match(line)]
+    labeled_preamble = [line for line in lines[:broker_index] if CREATIVE_FIELD.match(line) or OUTFIT_LINE.fullmatch(line)]
     details = "\n".join(labeled_preamble + lines[broker_index + 1:]).strip()
     if not broker or not details or len(files) != 1 or not files[0].get("id"):
         raise InputError(HELP)
@@ -170,11 +171,19 @@ class CreativeBot:
                 folder = Path(directory)
                 photo = download_photo(client, file_id, self.token, folder)
                 stage = "details extraction"
+                outfit = "suit"
+                if broker == "HDFC":
+                    fields = details_text.splitlines()
+                    choices = [match[1].lower() for line in fields if (match := OUTFIT_LINE.fullmatch(line))]
+                    if choices:
+                        outfit = choices[-1]
+                        details_text = "\n".join(line for line in fields if not OUTFIT_LINE.fullmatch(line))
                 details = extract_with_claude(details_text, broker, api_key=self.api_key,
                                               model=self.model, on_usage=save_usage)
                 output = folder / "creative.png"
                 stage = "image rendering"
-                render_creative(photo, details, output, broker=broker)
+                rendered = render_creative(photo, details, output, broker=broker,
+                                           **({"premium_outfit": outfit} if outfit != "suit" else {}))
                 caption = build_whatsapp_caption(details, broker)
                 caption = caption.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 caption = caption.replace("```", "''' ")
@@ -184,7 +193,9 @@ class CreativeBot:
                     filename=f"{broker.lower()}-creative.png", title=f"{broker} creative",
                 )
                 stage = "posting the caption"
-                notify("Your creative is ready.\nWhatsApp caption (copy the text below):\n```" + caption + "```")
+                notice = (rendered or {}).get("premium_notice")
+                notify("Your creative is ready.\n" + (notice + "\n" if notice else "")
+                       + "WhatsApp caption (copy the text below):\n```" + caption + "```")
                 delivered = True
         except InputError as exc:
             notify(str(exc))

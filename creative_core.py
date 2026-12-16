@@ -350,7 +350,7 @@ def normalize_extracted_details(data, details_text, broker, require_runs):
     return approved
 
 
-def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None, portrait_cache: Path | None = None, broker: str = "HDFC", *, pre_cut: bool = False, portrait_preview: bool = False) -> dict[str, Any]:
+def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None, portrait_cache: Path | None = None, broker: str = "HDFC", *, pre_cut: bool = False, portrait_preview: bool = False, premium_outfit: str = "suit") -> dict[str, Any]:
     command = [
         sys.executable,
         str(RENDERER),
@@ -391,6 +391,8 @@ def render_creative(photo_path: Path, details: dict[str, Any], output_path: Path
         command.append("--pre-cut")
     if portrait_preview:
         command.append("--portrait-preview")
+    if premium_outfit != "suit" and broker == "HDFC":
+        command.extend(["--premium-outfit", premium_outfit])
 
     environment = os.environ.copy()
     for name in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET", "BGCLEAR_API_KEY"):

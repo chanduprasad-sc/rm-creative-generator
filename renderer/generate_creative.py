@@ -10,7 +10,7 @@ import os
 import re
 import secrets
 import sys
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 
 try:
@@ -107,6 +107,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--portrait-y", type=float, default=0.0, help="Vertical shift as a fraction of the photo frame")
     parser.add_argument("--portrait-cache", type=Path, help="Session-local prepared cutout and face metadata for quick reframing")
     parser.add_argument("--pre-cut", action="store_true", help="Input already has a transparent background")
+    parser.add_argument("--premium-outfit", choices=("suit", "blazer"), default="suit")
     parser.add_argument("--portrait-preview", action="store_true", help="Output only the framed portrait")
     parser.add_argument(
         "--gradient",
@@ -140,9 +141,34 @@ def normalize_fee_value(raw: str) -> str:
     return re.sub(r"(?<=\d)\s*(?:L|LAC|LACS|LAKHS)$", " LAKH", value)
 
 
-def select_layout(layouts: dict, runs: int, broker: str = "HDFC") -> tuple[str, dict]:
+def rupee_fees(raw: str | None) -> Decimal | None:
+    """Parse a rupee amount without rounding or treating other currencies as INR."""
+    match = re.fullmatch(
+        r"(?:₹|INR\s*|RS\.?\s*)?([0-9][0-9,]{0,32}(?:\.[0-9]{1,12})?)\s*(K|L|LACS?|LAKHS?|CR|CRORES?)?(?:\s*/-)?",
+        (raw or "").strip().upper(),
+    )
+    if not match:
+        return None
+    digits, unit = match.groups()
+    if "," in digits and not re.fullmatch(
+        r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:\.[0-9]+)?", digits
+    ):
+        return None
+    scale = 3 if unit == "K" else 7 if unit and unit.startswith("CR") else 5 if unit else 0
+    number = Decimal(digits.replace(",", ""))
+    value = number.as_tuple()
+    return Decimal((value.sign, value.digits, value.exponent + scale))
+
+
+def select_layout(layouts: dict, runs: int, broker: str = "HDFC", fees: str | None = None,
+                  outfit: str = "suit", *, allow_premium: bool = True) -> tuple[str, dict]:
+    amount = rupee_fees(fees) if broker == "HDFC" and allow_premium else None
+    if amount is not None and amount > 500_000:
+        for name, layout in layouts.items():
+            if layout.get("premium_outfit") == outfit:
+                return name, layout
     for slab, layout in layouts.items():
-        if layout.get("broker", "HDFC") != broker:
+        if layout.get("broker", "HDFC") != broker or layout.get("premium_outfit"):
             continue
         upper = layout["max_runs"]
         if runs >= layout["min_runs"] and (upper is None or runs <= upper):
@@ -155,8 +181,8 @@ def scale_layout(layout: dict, size: tuple[int, int]) -> dict:
     factor = size[0] / layout["reference_size"][0]
     if abs(size[1] / layout["reference_size"][1] - factor) > 0.01:
         raise ValueError("Template aspect ratio does not match the configured layout")
-    lengths = {"photo_radius", "font_size", "max_width", "line_height", "bottom", "extrusion", "stroke"}
-    vectors = {"xy", "start", "photo_box", "shadow"}
+    lengths = {"photo_radius", "font_size", "max_width", "line_height", "bottom", "extrusion", "stroke", "head_width"}
+    vectors = {"xy", "start", "photo_box", "shadow", "collar"}
 
     def scaled(value, key=""):
         if key == "optional_metric_clear":
@@ -662,22 +688,7 @@ def fit_portrait(
     return visible, (0, 0)
 
 
-def place_portrait(
-    canvas: Image.Image,
-    portrait_path: Path,
-    box: list[int],
-    radius: int,
-    gradient_name: str,
-    shape: str = "rectangle",
-    background: str = "template",
-    zoom: float = 1.0,
-    shift_x: float = 0.0,
-    shift_y: float = 0.0,
-    portrait_cache: Path | None = None,
-    pre_cut: bool = False,
-) -> None:
-    x1, y1, x2, y2 = box
-    width, height = x2 - x1, y2 - y1
+def prepare_portrait(portrait_path: Path, portrait_cache: Path | None, pre_cut: bool):
     metadata_path = portrait_cache.with_suffix(".json") if portrait_cache else None
     metadata = json.loads(metadata_path.read_text()) if metadata_path and metadata_path.is_file() else {}
     if portrait_cache and portrait_cache.is_file() and metadata.get("framing_version") == PORTRAIT_CACHE_VERSION:
@@ -697,6 +708,27 @@ def place_portrait(
             portrait_cache.parent.mkdir(parents=True, exist_ok=True)
             portrait.save(portrait_cache, format="PNG")
             metadata_path.write_text(json.dumps({"face": face, "framing_version": PORTRAIT_CACHE_VERSION}))
+    return portrait, face
+
+
+def place_portrait(
+    canvas: Image.Image,
+    portrait_path: Path,
+    box: list[int],
+    radius: int,
+    gradient_name: str,
+    shape: str = "rectangle",
+    background: str = "template",
+    zoom: float = 1.0,
+    shift_x: float = 0.0,
+    shift_y: float = 0.0,
+    portrait_cache: Path | None = None,
+    pre_cut: bool = False,
+    prepared=None,
+) -> None:
+    x1, y1, x2, y2 = box
+    width, height = x2 - x1, y2 - y1
+    portrait, face = prepared if prepared is not None else prepare_portrait(portrait_path, portrait_cache, pre_cut)
     portrait, offset = fit_portrait(portrait, (width, height), face, zoom, shift_x, shift_y)
 
     fitted = (
@@ -722,6 +754,51 @@ def place_portrait(
     canvas.paste(fitted.convert("RGB"), (x1, y1), mask)
 
 
+def place_premium_head(canvas, portrait, face, layout, zoom, shift_x, shift_y):
+    """Keep the existing face/hair, tapering the neckline so no original shoulders are used."""
+    x, y, w, h = face
+    cx = x + w / 2
+    root = y + h
+    # Haar face bounds don't consistently include the chin. Keep a little room
+    # for the lower face, then taper to the generated outfit's collar.
+    neck = root + .17 * h
+    head_box = (round(cx - 1.05*w), round(y - .70*h), round(cx + 1.05*w), math.ceil(neck))
+    head = portrait.crop(head_box)
+    local_x = cx - head_box[0]
+    local_y = root - head_box[1]
+    matte = Image.new("L", head.size)
+    draw = ImageDraw.Draw(matte)
+    draw.polygon([
+        (0, 0), (head.width, 0), (head.width, local_y - .55*h),
+        (local_x + .56*w, local_y - .31*h), (local_x + .36*w, local_y - .10*h),
+        (local_x + .27*w, head.height), (local_x - .27*w, head.height),
+        (local_x - .36*w, local_y - .10*h), (local_x - .56*w, local_y - .31*h),
+        (0, local_y - .55*h),
+    ], fill=255)
+    matte = matte.filter(ImageFilter.GaussianBlur(max(.65, w * .015)))
+    fade = Image.new("L", head.size, 255)
+    fade_draw = ImageDraw.Draw(fade)
+    blend = max(2, round(.10 * h))
+    for index in range(blend):
+        line = head.height - blend + index
+        fade_draw.line((0, line, head.width - 1, line), fill=round(255 * (1 - index / (blend - 1))))
+    matte = ImageChops.multiply(matte, fade)
+    head.putalpha(ImageChops.multiply(head.getchannel("A"), matte))
+    collar_x, collar_y = layout["collar"]
+    x1, y1, x2, y2 = layout["photo_box"]
+    fw, fh = x2 - x1, y2 - y1
+    # Anchor scale changes at the neckline to keep the face aligned with the suit.
+    scale = min(layout["head_width"] / max(w, 1), (collar_y - y1) / head.height) * zoom
+    dx = collar_x - x1 - local_x * scale + fw * shift_x
+    dy = collar_y - y1 - head.height * scale + fh * shift_y
+    patch = head.transform((fw, fh), Image.Transform.AFFINE,
+                           (1/scale, 0, -dx/scale, 0, 1/scale, -dy/scale),
+                           resample=Image.Resampling.BICUBIC)
+    if sum(patch.getchannel("A").histogram()[96:]) < max(16, fw * fh * .005):
+        raise ValueError("No visible subject in the photo frame. Reset crop or try a closer portrait.")
+    canvas.paste(patch, (x1, y1), patch)
+
+
 def automatic_output(directory: Path, name: str, runs: int, broker: str = "HDFC") -> Path:
     safe_name = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "rm"
     if broker == "SMC":
@@ -743,27 +820,28 @@ def main() -> int:
         raise ValueError("Total runs are required for HDFC")
     runs = runs_as_int(args.total_runs) if args.total_runs is not None else 0
     layouts = json.loads(LAYOUTS_PATH.read_text(encoding="utf-8"))
-    slab, layout = select_layout(layouts, runs, args.broker)
+    slab, layout = select_layout(layouts, runs, args.broker, args.total_fees, args.premium_outfit)
+    prepared = None
+    premium_notice = None
+    if layout.get("premium_outfit"):
+        prepared = prepare_portrait(args.image, args.portrait_cache, args.pre_cut)
+        if prepared[1] is None:
+            slab, layout = select_layout(layouts, runs, args.broker, allow_premium=False)
+            premium_notice = "No clear face was detected for the premium outfit. The regular template was used; try a sharp, front-facing photo."
     template_path = ASSETS_DIR / layout["template"]
     canvas = Image.open(template_path).convert("RGB")
     layout = scale_layout(layout, canvas.size)
     for box in layout.get("clear_boxes", []):
         clear_flattened_region(canvas, box)
     gradient_name = args.gradient or secrets.choice(tuple(GRADIENT_PALETTES))
-    place_portrait(
-        canvas,
-        args.image,
-        layout["photo_box"],
-        int(layout.get("photo_radius", 8)),
-        gradient_name,
-        layout.get("photo_shape", "rectangle"),
-        layout.get("photo_background", "template"),
-        args.portrait_zoom,
-        args.portrait_x,
-        args.portrait_y,
-        args.portrait_cache,
-        args.pre_cut,
-    )
+    if layout.get("premium_outfit"):
+        place_premium_head(canvas, *prepared, layout, args.portrait_zoom, args.portrait_x, args.portrait_y)
+    else:
+        place_portrait(
+            canvas, args.image, layout["photo_box"], int(layout.get("photo_radius", 8)),
+            gradient_name, layout.get("photo_shape", "rectangle"), layout.get("photo_background", "template"),
+            args.portrait_zoom, args.portrait_x, args.portrait_y, args.portrait_cache, args.pre_cut, prepared,
+        )
     if args.portrait_preview:
         output = args.output
         if output is None:
@@ -803,9 +881,15 @@ def main() -> int:
         spec = layout["values"].get(key)
         if spec is None:
             continue
-        if key == "total_fees" and layout.get("fee_format") != "raw":
+        if key == "total_fees" and layout.get("premium_outfit"):
+            amount = rupee_fees(value)
+            with localcontext() as context:
+                context.prec = len(amount.as_tuple().digits) + 1
+                compact = format(amount.scaleb(-5), "f")
+            value = (compact.rstrip("0").rstrip(".") if "." in compact else compact) + " LAKHS"
+        elif key == "total_fees" and layout.get("fee_format") != "raw":
             value = normalize_fee_value(value)
-        display_value = f"{spec.get('prefix', '')}{value}"
+        display_value = f"{spec.get('prefix', '')}{value}{spec.get('suffix', '')}"
         draw_fitted(draw, display_value, spec)
         rendered.append(key)
 
@@ -842,6 +926,7 @@ def main() -> int:
         "rendered_fields": rendered,
         "unsupported_fields": unsupported,
         "cleared_optional_metrics": cleared_metrics,
+        "premium_notice": premium_notice,
     }, indent=2))
     return 0
 

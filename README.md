@@ -7,6 +7,8 @@ The first question in the app is **Choose broker: HDFC or SMC**.
 
 ## Update an existing app
 
+HDFC fees strictly above ₹5,00,000 override the run-based artwork with the premium navy-and-gold design. At exactly ₹5,00,000, the regular slab still applies. Choose the suit or blazer in Streamlit's **Premium outfit** section. In Slack the suit is the default; include `Outfit: blazer` on its own line to use the blazer. If no usable face is detected, the renderer falls back to the regular template. Deploy both `assets/hdfc-premium-*.png` files with the updated layout and Python files.
+
 1. Use the files directly from the local `streamlit-deploy` folder.
 2. Upload the app files to the root of the existing GitHub repository, preserving the folder structure. Keep `streamlit_app.py` and `creative_core.py` in the same directory and deploy them together. Do not upload `.env` or `.venv/`.
 3. Include `references/template-layouts.json`, all three `assets/hdfc-year-end-{slab-1,mid,highest}.png` files, `assets/smc-rain-of-rewards.png`, and all files in `assets/fonts/`. The previous single HDFC artwork is no longer selected.

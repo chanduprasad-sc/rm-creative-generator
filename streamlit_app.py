@@ -143,7 +143,7 @@ def read_details(details_text, broker, model):
     return details
 
 
-def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL, background_engine: str = "standard", reviewed_details: dict | None = None) -> dict[str, Any]:
+def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL, background_engine: str = "standard", reviewed_details: dict | None = None, premium_outfit: str = "suit") -> dict[str, Any]:
     if not want_image and not want_caption:
         raise CreativeError("Select at least one output: image or caption.")
     if want_image and not photo_bytes:
@@ -167,6 +167,7 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
         output_path = temp_dir / "creative.png"
         photo_path.write_bytes(photo_bytes)
         portrait_cache = temp_dir / "cutout.png"
+        outfit_options = {"premium_outfit": premium_outfit} if premium_outfit != "suit" else {}
         actual_engine = background_engine
         fallback_notice = None
         previous = st.session_state.get("result", {})
@@ -184,7 +185,7 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
                     cloudinary_remove_background(photo_path, cutout_input, cloudinary_credentials())
                 else:
                     bgclear_remove_background(photo_path, cutout_input, bgclear_key())
-                summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True)
+                summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True, **outfit_options)
             except CreativeError as exc:
                 if background_engine != "bgclear" or not (
                     isinstance(exc, UnusableBgclearCutout)
@@ -195,11 +196,11 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
                     raise
                 # Use a new cache path so the Standard retry cannot reuse the bad cutout.
                 portrait_cache = temp_dir / "standard-cutout.png"
-                summary = render_creative(photo_path, details, output_path, None, portrait_cache, broker)
+                summary = render_creative(photo_path, details, output_path, None, portrait_cache, broker, **outfit_options)
                 actual_engine = "standard"
                 fallback_notice = "bgclear produced no usable portrait in the frame. Standard was used with automatic framing."
         else:
-            summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
+            summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker, **outfit_options)
         result.update({
             "image": output_path.read_bytes(),
             "details": details,
@@ -210,6 +211,8 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
             "source_suffix": suffix,
             "background_engine": actual_engine,
             "background_fallback_notice": fallback_notice,
+            "premium_outfit": premium_outfit,
+            "premium_notice": summary.get("premium_notice"),
             "applied_framing": {} if fallback_notice else (framing or {}),
             "cutout": portrait_cache.read_bytes(),
             "cutout_metadata": portrait_cache.with_suffix(".json").read_text(),
@@ -306,7 +309,7 @@ def start_fresh() -> None:
     draft = state.get("creative_draft", 0)
     for key in (
         "result", "parsed_details", "pasted_portrait", "edit_photo",
-        "background_engine_choice",
+        "background_engine_choice", "premium_outfit_choice",
         "last_claude_usage", "last_claude_model", "last_usage_reused",
         f"portrait_clipboard_{draft}", f"portrait_upload_{draft}",
         *(f"creative_details_{broker}_{draft}" for broker in CONTESTS),
@@ -412,6 +415,7 @@ if selected_model == FREEAI_MODEL:
 photo = None
 pasted_photo = None
 background_engine = "standard"
+premium_outfit = "suit"
 if want_image:
     cloudinary_ready = all(cloudinary_credentials())
     bgclear_ready = bool(bgclear_key())
@@ -423,6 +427,13 @@ if want_image:
                      "bgclear": "bgclear API (free preview)"}.__getitem__,
         horizontal=True, key="background_engine_choice",
     )
+    if broker == "HDFC":
+        with st.expander("Premium outfit · HDFC fees above ₹5 lakh"):
+            premium_outfit = st.radio(
+                "Outfit style", ("suit", "blazer"), key="premium_outfit_choice", horizontal=True,
+                format_func={"suit": "Men’s suit", "blazer": "Women’s blazer"}.__getitem__,
+                help="Choose the outfit yourself. This applies only to the premium creative; the app doesn’t infer gender.",
+            )
     if background_engine == "cloudinary":
         st.caption("Cloudinary sends the photo to an external service and uses account credits. Choose Standard for photos not approved for external processing.")
     elif background_engine == "bgclear":
@@ -594,7 +605,7 @@ if submitted:
                 with studio_busy("Creating your outputs", "Composing the poster and caption you selected."):
                     new_result = generate(
                         photo_bytes, suffix, details_text, None, broker, want_image, want_caption,
-                        model=selected_model, background_engine=background_engine,
+                        model=selected_model, background_engine=background_engine, premium_outfit=premium_outfit,
                     )
                     new_result["revision"] = st.session_state.get("result_revision", 0) + 1
                     st.session_state["result_revision"] = new_result["revision"]
@@ -640,6 +651,7 @@ def update_result(result, *, details=None, framing=None):
         result.get("source_photo"), result.get("source_suffix", ".png"), "", framing, result["broker"],
         bool(result.get("image")), bool(result.get("caption")), background_engine=result.get("background_engine", "standard"),
         reviewed_details=details if details is not None else result["details"],
+        premium_outfit=result.get("premium_outfit", "suit"),
     )
     updated["background_fallback_notice"] = updated.get("background_fallback_notice") or result.get("background_fallback_notice")
     if result.get("caption_variant") is not None:
@@ -672,6 +684,8 @@ if caption_variant is not None:
 show_results = result and ((want_image and result.get("image")) or caption)
 if result and want_image and result.get("image"):
     st.subheader("Campaign image")
+    if result.get("premium_notice"):
+        st.warning(result["premium_notice"])
     if result.get("background_fallback_notice"):
         st.warning(result["background_fallback_notice"])
     if result.get("background_engine") == "cloudinary":
