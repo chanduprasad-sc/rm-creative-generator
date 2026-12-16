@@ -9,6 +9,10 @@ import requests
 from creative_core import CreativeError
 
 
+class UnusableBgclearCutout(CreativeError):
+    """bgclear responded, but did not return a usable transparent portrait."""
+
+
 def remove_background(source: Path, cutout: Path, api_key: str) -> None:
     if not api_key:
         raise CreativeError("bgclear isn’t configured. Choose Standard or ask the app admin.")
@@ -52,8 +56,12 @@ def remove_background(source: Path, cutout: Path, api_key: str) -> None:
                 raise ValueError
             rgba = image.convert("RGBA")
             alpha = rgba.getchannel("A")
-            if alpha.getextrema() == (255, 255) or not alpha.getbbox():
+            histogram = alpha.histogram()
+            if (alpha.getextrema() == (255, 255)
+                    or sum(histogram[128:]) < max(16, rgba.width * rgba.height * .002)):
                 raise ValueError
             rgba.save(cutout, format="PNG")
-    except (requests.RequestException, OSError, ValueError, Image.DecompressionBombError):
-        raise CreativeError("bgclear couldn’t return a usable cutout. Try again or choose Standard.") from None
+    except requests.RequestException:
+        raise CreativeError("Couldn’t reach bgclear. Try again or choose Standard.") from None
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise UnusableBgclearCutout("bgclear couldn’t return a usable cutout.") from None

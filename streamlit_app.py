@@ -20,7 +20,7 @@ from streamlit.components.v2 import component as register_component
 from usage_tracking import record_event
 from claude_usage import summarize_usage
 from clipboard_photo import decode_clipboard_photo
-from bgclear_cutout import remove_background as bgclear_remove_background
+from bgclear_cutout import UnusableBgclearCutout, remove_background as bgclear_remove_background
 from cloudinary_cutout import remove_background as cloudinary_remove_background
 from creative_core import (
     ALLOWED_SUFFIXES, APP_DIR, CAPTION_VARIATIONS, CONTESTS, MAX_UPLOAD_BYTES, CreativeError,
@@ -161,6 +161,8 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
         output_path = temp_dir / "creative.png"
         photo_path.write_bytes(photo_bytes)
         portrait_cache = temp_dir / "cutout.png"
+        actual_engine = background_engine
+        fallback_notice = None
         previous = st.session_state.get("result", {})
         reuse = (previous.get("source_photo") == photo_bytes and previous.get("cutout")
                  and previous.get("background_engine", "standard") == background_engine)
@@ -169,13 +171,27 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
             portrait_cache.with_suffix(".json").write_text(previous["cutout_metadata"])
         if background_engine in ("cloudinary", "bgclear"):
             cutout_input = temp_dir / "external-cutout.png"
-            if reuse:
-                cutout_input.write_bytes(previous["cutout"])
-            elif background_engine == "cloudinary":
-                cloudinary_remove_background(photo_path, cutout_input, cloudinary_credentials())
-            else:
-                bgclear_remove_background(photo_path, cutout_input, bgclear_key())
-            summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True)
+            try:
+                if reuse:
+                    cutout_input.write_bytes(previous["cutout"])
+                elif background_engine == "cloudinary":
+                    cloudinary_remove_background(photo_path, cutout_input, cloudinary_credentials())
+                else:
+                    bgclear_remove_background(photo_path, cutout_input, bgclear_key())
+                summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True)
+            except CreativeError as exc:
+                if background_engine != "bgclear" or not (
+                    isinstance(exc, UnusableBgclearCutout)
+                    or str(exc).removeprefix("error: ").startswith(
+                        ("No visible subject in the photo frame", "background removal could not detect a person")
+                    )
+                ):
+                    raise
+                # Use a new cache path so the Standard retry cannot reuse the bad cutout.
+                portrait_cache = temp_dir / "standard-cutout.png"
+                summary = render_creative(photo_path, details, output_path, None, portrait_cache, broker)
+                actual_engine = "standard"
+                fallback_notice = "bgclear produced no usable portrait in the frame. Standard was used with automatic framing."
         else:
             summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
         result.update({
@@ -186,7 +202,8 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
             "unsupported_fields": summary.get("unsupported_fields", []),
             "source_photo": photo_bytes,
             "source_suffix": suffix,
-            "background_engine": background_engine,
+            "background_engine": actual_engine,
+            "background_fallback_notice": fallback_notice,
             "cutout": portrait_cache.read_bytes(),
             "cutout_metadata": portrait_cache.with_suffix(".json").read_text(),
         })
@@ -561,6 +578,8 @@ if show_results:
     section_heading("03", "Your results")
 if result and want_image and result.get("image"):
     st.subheader("Campaign image")
+    if result.get("background_fallback_notice"):
+        st.warning(result["background_fallback_notice"])
     if result.get("background_engine") == "cloudinary":
         st.caption("Background removed with Cloudinary")
     elif result.get("background_engine") == "bgclear":
