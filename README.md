@@ -2,7 +2,7 @@
 
 The first question in the app is **Choose broker: HDFC or SMC**.
 
-- **HDFC — Year End Bonanza:** The artwork is selected automatically: Slab 1 for 0–100 runs, Mid Slab for 101–600, and Highest Slab for 601+. All three show RM name, BM, CH, RH, Runs and Fees in that order; missing optional details are omitted.
+- **HDFC — Year End Bonanza:** The artwork is selected automatically: Slab 1 for 0–100 runs, Mid Slab for 101–600, and Highest Slab for 601+. All three show RM name, BM, CH, RH, Runs and Fees in that order. Additional supported details (such as Branch, SH, ZH, FTD figures and Reward Points) appear below when supplied; missing fields are omitted.
 - **SMC — Rain of Rewards:** Template1B_SMC.png is the blank; Template1_SMC.png is the reference. One SMC template is supplied, with no run-based rules. SMC does not require runs.
 
 ## Update an existing app
