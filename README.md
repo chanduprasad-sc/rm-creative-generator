@@ -116,7 +116,7 @@ See [analytics/SETUP.md](analytics/SETUP.md) for the private Google Sheet receiv
 
 ## Output controls
 
-Under **Outputs**, **Generate image** and **Generate caption** are checked by default. Uncheck either to produce only the other output. Paste the details and click **Review details**. Correct any fields before generating; changing Runs updates the HDFC slab. For images, check **Preview portrait** first and update the preview after changing the crop. The final image reuses that cutout. Caption-only requests skip photo processing.
+Under **Outputs**, **Generate image** and **Generate caption** are checked by default. Uncheck either to produce only the other output. Paste the details and generate directly. Use **Review or correct details** on the result to update the existing outputs, or **Edit photo** to nudge, zoom, apply, or reset the portrait crop. These adjustments reuse the prepared cutout. Caption-only requests skip photo processing.
 
 - **Both:** extracts the details once, renders the PNG and builds the caption from the same details.
 - **Image only:** renders the PNG and does not build or display a caption.
