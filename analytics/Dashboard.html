@@ -1,0 +1,47 @@
+<!doctype html>
+<html><head><base target="_top"><style>
+body{font:14px system-ui;color:#172338;background:#f5f7fa;margin:24px}h1{font-size:24px;margin-bottom:8px}p{color:#536176}button{background:#173c65;color:white;border:0;padding:10px 20px;border-radius:6px;cursor:pointer}input{padding:8px;border:1px solid #bdc7d4;border-radius:5px}#cards{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0}.card{background:white;padding:16px;border-radius:8px;min-width:105px}.card strong{display:block;font-size:25px}table{width:100%;border-collapse:collapse;background:white;margin-bottom:25px}th,td{text-align:left;padding:10px;border-bottom:1px solid #e2e7ef}th{background:#e8eef5}#status{margin:12px 0}h2{font-size:18px}
+</style></head><body>
+<h1>Creative Generator · Usage</h1>
+<p>Private admin report · Asia/Kolkata. Names are self-reported, not verified people. Sessions can reset on reload.</p>
+<label>From <input id="start" type="date"></label> <label>To <input id="end" type="date"></label>
+<button id="refresh" onclick="refresh()">Refresh dashboard</button><div id="status" role="status"></div>
+<div id="cards"></div><div id="reports"></div>
+<script>
+const $=id=>document.getElementById(id);
+const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+$('end').value=today;$('start').value=today.slice(0,8)+'01';
+function text(tag,value){const e=document.createElement(tag);e.textContent=value;return e;}
+function table(title,rows){
+ $('reports').append(text('h2',title));const t=document.createElement('table');
+ const h=document.createElement('tr');['Name / date','Attempts','Successful','Failures','Images','Captions'].forEach(x=>h.append(text('th',x)));t.append(h);
+ rows.forEach(r=>{const tr=document.createElement('tr');['label','attempts','successes','failures','images','captions'].forEach(k=>tr.append(text('td',r[k])));t.append(tr)});
+ if(!rows.length){const tr=document.createElement('tr');tr.append(text('td','No events in this range'));t.append(tr)}$('reports').append(t);
+}
+function recentTable(rows){
+ $('reports').append(text('h2','Recent generation attempts (up to 100)'));
+ $('reports').append(text('p','Output mode is what the operator selected. A dash means the value was not recorded or could not be estimated.'));
+ const wrapper=document.createElement('div');wrapper.style.overflowX='auto';
+ const t=document.createElement('table'), h=document.createElement('tr');
+ ['Time (IST)','Operator','Broker','Output mode','Status','Claude tokens','Est. cost (₹)'].forEach(x=>h.append(text('th',x)));t.append(h);
+ rows.forEach(r=>{
+  const tr=document.createElement('tr');
+  [r.time,r.user,r.broker,r.mode,r.status,r.tokens == null ? '—' : r.tokens.toLocaleString('en-IN'),
+   r.cost == null ? '—' : r.cost.toFixed(4)].forEach(v=>tr.append(text('td',v)));t.append(tr);
+ });
+ if(!rows.length){const tr=document.createElement('tr');const td=text('td','No generation attempts in this range');td.colSpan=7;tr.append(td);t.append(tr)}
+ wrapper.append(t);$('reports').append(wrapper);
+}
+function refresh(){
+ $('refresh').disabled=true;$('status').textContent='Loading…';
+ google.script.run.withSuccessHandler(data=>{
+  $('cards').replaceChildren();$('reports').replaceChildren();
+  const metrics={'Session visits':data.totals.visits,'Sessions with attempts':data.sessions,'Named operators':data.namedOperators,'Attempts':data.totals.attempts,'Successful runs':data.totals.successes,'Failures':data.totals.failures,'Images':data.totals.images,'Captions':data.totals.captions};
+  Object.entries(metrics).forEach(([k,v])=>{const c=text('div',k);c.className='card';c.append(text('strong',v));$('cards').append(c)});
+  table('Daily generation usage',data.days);table('HDFC / SMC split (generation attempts)',data.brokers);table('Operators / anonymous sessions',data.users);
+  recentTable(data.recent);
+  $('reports').append(text('h2','Failure categories'));Object.entries(data.errors).forEach(([k,v])=>$('reports').append(text('p',k+': '+v)));
+  $('status').textContent='Updated. Outputs count only fully successful generation actions. Photo adjustments are excluded.';$('refresh').disabled=false;
+ }).withFailureHandler(err=>{$('status').textContent=err.message||'Access denied or report unavailable.';$('refresh').disabled=false;}).getDashboardData($('start').value,$('end').value);
+}refresh();
+</script></body></html>
