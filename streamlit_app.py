@@ -256,6 +256,60 @@ st.html("""
     border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
     border-radius: .8rem;
   }
+  /* Liquid Glass–inspired surfaces on native Streamlit controls. Keep the
+     first background declaration as a solid fallback on older browsers. */
+  [data-testid="stMainBlockContainer"] {
+    --glass-ink: var(--text-color, #273349);
+    --glass-surface: var(--secondary-background-color, #eef2f8);
+    --glass-rim: color-mix(in srgb, var(--glass-ink) 20%, transparent);
+  }
+  .st-key-campaign_controls, .st-key-output_controls {
+    background: var(--glass-surface);
+    background: linear-gradient(128deg,
+      color-mix(in srgb, var(--glass-surface) 84%, #8aa7db),
+      color-mix(in srgb, var(--glass-surface) 92%, transparent) 62%);
+    border: 1px solid var(--glass-rim);
+    border-radius: 1.25rem;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, white 32%, transparent),
+                0 .4rem 1.35rem color-mix(in srgb, #061329 9%, transparent);
+  }
+  .st-key-campaign_controls [data-testid="stSegmentedControl"] button,
+  .st-key-model_glass [role="radiogroup"] > label,
+  .st-key-engine_glass [role="radiogroup"] > label {
+    border-radius: 999px;
+    border: 1px solid var(--glass-rim);
+    min-height: 2.75rem;
+  }
+  .st-key-model_glass [role="radiogroup"] > label,
+  .st-key-engine_glass [role="radiogroup"] > label {
+    background: var(--glass-surface);
+    margin: 0;
+    padding: .35rem .8rem;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, white 28%, transparent);
+  }
+  .st-key-model_glass [role="radiogroup"],
+  .st-key-engine_glass [role="radiogroup"] { flex-wrap: wrap; gap: .45rem; }
+  .st-key-model_glass label:has(input:checked),
+  .st-key-engine_glass label:has(input:checked) {
+    border-color: var(--primary-color, #8e5b05);
+    background: color-mix(in srgb, var(--glass-surface) 90%, var(--primary-color, #f3b532));
+  }
+  .st-key-model_glass label:has(input:focus-visible),
+  .st-key-engine_glass label:has(input:focus-visible) {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+  .st-key-review_input button,
+  .st-key-download_creative button {
+    border-radius: 999px;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, white 35%, transparent);
+  }
+  .st-key-review_input button:not(:disabled):active,
+  .st-key-download_creative button:not(:disabled):active { transform: scale(.985); }
+  @media (prefers-reduced-motion: reduce) {
+    .st-key-review_input button:not(:disabled):active,
+    .st-key-download_creative button:not(:disabled):active { transform: none; }
+  }
   .st-key-campaign_controls button { min-height: 2.5rem; }
   .studio-step { margin: .75rem 0 .1rem; }
   .studio-step h2 { margin: .25rem 0 0; padding: 0; font-size: clamp(1.45rem, 3vw, 1.85rem); letter-spacing: -.025em; }
@@ -404,11 +458,12 @@ with st.container(key="output_controls"):
     st.caption("A photo is only needed when generating an image.")
 
 freeai_ready = bool(secret("FREEAI_API_KEY") or os.environ.get("FREEAI_API_KEY", "").strip())
-selected_model = st.radio(
-    "AI Model", (*CLAUDE_MODELS, FREEAI_MODEL) if freeai_ready else tuple(CLAUDE_MODELS),
-    index=0, format_func=MODEL_LABELS.__getitem__, horizontal=True, key="creative_text_model",
-    help="Reads the pasted details. Does not affect photo processing.",
-)
+with st.container(key="model_glass"):
+    selected_model = st.radio(
+        "AI Model", (*CLAUDE_MODELS, FREEAI_MODEL) if freeai_ready else tuple(CLAUDE_MODELS),
+        index=0, format_func=MODEL_LABELS.__getitem__, horizontal=True, key="creative_text_model",
+        help="Reads the pasted details. Does not affect photo processing.",
+    )
 if selected_model == FREEAI_MODEL:
     st.caption("FreeAI sends the pasted text to an external provider. Use only dummy or organization-approved details.")
 
@@ -420,13 +475,14 @@ if want_image:
     cloudinary_ready = all(cloudinary_credentials())
     bgclear_ready = bool(bgclear_key())
     engine_options = ("standard",) + (("cloudinary",) if cloudinary_ready else ()) + (("bgclear",) if bgclear_ready else ())
-    background_engine = st.radio(
-        "Background Removal Engine", engine_options,
-        index=0,
-        format_func={"cloudinary": "Cloudinary API (refined)", "standard": "Standard",
-                     "bgclear": "bgclear API (free preview)"}.__getitem__,
-        horizontal=True, key="background_engine_choice",
-    )
+    with st.container(key="engine_glass"):
+        background_engine = st.radio(
+            "Background Removal Engine", engine_options,
+            index=0,
+            format_func={"cloudinary": "Cloudinary API (refined)", "standard": "Standard",
+                         "bgclear": "bgclear API (free preview)"}.__getitem__,
+            horizontal=True, key="background_engine_choice",
+        )
     if broker == "HDFC":
         with st.expander("Premium outfit · HDFC fees above ₹5 lakh"):
             premium_outfit = st.radio(
@@ -733,8 +789,8 @@ if result and want_image and result.get("image"):
                                '<button type="button" id="copy-image">Copy Image</button></div><p role="status"></p>',
         css=""".image-actions { display:flex; flex-wrap:wrap; gap:0.5rem; }
           button { flex:1 1 14rem; min-height:48px; font:600 1rem system-ui; cursor:pointer;
-          border-radius:0.5rem; border:1px solid #0F766E; color:#FFFFFF;
-          background:#0F766E; padding:0.5rem 1rem; }
+          border-radius:999px; border:1px solid #0F766E; color:#FFFFFF;
+          background:#0F766E; padding:0.5rem 1rem; box-shadow:inset 0 1px 0 #ffffff55; }
           button:hover:not(:disabled) { background:#115E59; }
           button:active:not(:disabled) { background:#134E4A; }
           button:focus-visible { outline:2px solid #FFFFFF; outline-offset:-5px; }
