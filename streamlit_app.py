@@ -256,43 +256,39 @@ st.html("""
     border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
     border-radius: .8rem;
   }
-  /* Liquid Glass–inspired surfaces on native Streamlit controls. Keep the
-     first background declaration as a solid fallback on older browsers. */
-  [data-testid="stMainBlockContainer"] {
-    --glass-ink: var(--text-color, #273349);
-    --glass-surface: var(--secondary-background-color, #eef2f8);
-    --glass-rim: color-mix(in srgb, var(--glass-ink) 20%, transparent);
-  }
+  /* Use small translucent tints over the active Streamlit canvas. An opaque
+     light fallback would wash out text when dark mode is picked in the app. */
   .st-key-campaign_controls, .st-key-output_controls {
-    background: var(--glass-surface);
+    background: transparent;
     background: linear-gradient(128deg,
-      color-mix(in srgb, var(--glass-surface) 84%, #8aa7db),
-      color-mix(in srgb, var(--glass-surface) 92%, transparent) 62%);
-    border: 1px solid var(--glass-rim);
+      color-mix(in srgb, currentColor 9%, transparent),
+      color-mix(in srgb, currentColor 4%, transparent) 72%);
+    border: 1px solid color-mix(in srgb, currentColor 21%, transparent);
     border-radius: 1.25rem;
-    box-shadow: inset 0 1px 0 color-mix(in srgb, white 32%, transparent),
+    box-shadow: inset 0 1px 0 color-mix(in srgb, currentColor 12%, transparent),
                 0 .4rem 1.35rem color-mix(in srgb, #061329 9%, transparent);
   }
   .st-key-campaign_controls [data-testid="stSegmentedControl"] button,
   .st-key-model_glass [role="radiogroup"] > label,
   .st-key-engine_glass [role="radiogroup"] > label {
     border-radius: 999px;
-    border: 1px solid var(--glass-rim);
+    border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
     min-height: 2.75rem;
   }
   .st-key-model_glass [role="radiogroup"] > label,
   .st-key-engine_glass [role="radiogroup"] > label {
-    background: var(--glass-surface);
+    background: transparent;
+    background: color-mix(in srgb, currentColor 5%, transparent);
     margin: 0;
     padding: .35rem .8rem;
-    box-shadow: inset 0 1px 0 color-mix(in srgb, white 28%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, currentColor 10%, transparent);
   }
   .st-key-model_glass [role="radiogroup"],
   .st-key-engine_glass [role="radiogroup"] { flex-wrap: wrap; gap: .45rem; }
   .st-key-model_glass label:has(input:checked),
   .st-key-engine_glass label:has(input:checked) {
-    border-color: var(--primary-color, #8e5b05);
-    background: color-mix(in srgb, var(--glass-surface) 90%, var(--primary-color, #f3b532));
+    border-color: #b5802f;
+    background: color-mix(in srgb, #efb54c 13%, transparent);
   }
   .st-key-model_glass label:has(input:focus-visible),
   .st-key-engine_glass label:has(input:focus-visible) {
