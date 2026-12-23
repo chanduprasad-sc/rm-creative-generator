@@ -61,44 +61,6 @@
       "total_fees": {"xy": [748, 825], "max_width": 192, "font_size": 31, "font": "bold", "color": "#1D330B", "stroke": 0, "anchor": "lm"}
     }
   },
-  "Premium · Suit": {
-    "broker": "HDFC",
-    "contest": "HDFC Year End Bonanza",
-    "min_runs": 0,
-    "max_runs": null,
-    "premium_outfit": "suit",
-    "reference_size": [971, 1619],
-    "template": "hdfc-premium-suit.png",
-    "photo_box": [195, 171, 775, 553],
-    "photo_background": "template",
-    "collar": [475, 506],
-    "head_width": 203,
-    "name": {"xy": [486, 1111], "max_width": 817, "font_size": 91, "font": "run", "color": "#FFD776", "anchor": "mm", "stroke": 0, "shadow": [2, 5], "shadow_color": "#3B260E", "max_lines": 1},
-    "metadata": {"start": [486, 1290], "bottom": 1403, "max_width": 800, "font_size": 31, "line_height": 37, "color": "#EBCB85", "font": "bold", "anchor": "mm", "uppercase": true, "highlight_reward": false, "order": ["bm", "ch", "rh", "sh", "branch", "zh", "am", "zm", "ftd_runs", "ftd_subscription", "reward_points"], "rows": [["bm", "ch", "rh"], ["sh", "branch", "zh"], ["am", "zm", "reward_points"], ["ftd_runs", "ftd_subscription"]]},
-    "values": {
-      "total_runs": {"xy": [486, 1210], "max_width": 690, "font_size": 68, "font": "run", "color": "#F6D58E", "stroke": 0, "suffix": " RUNS"},
-      "total_fees": {"xy": [486, 1500], "max_width": 708, "font_size": 64, "font": "run", "color": "#FFD776", "stroke": 0, "shadow": [2, 4], "shadow_color": "#5B380F", "prefix": "FEES: "}
-    }
-  },
-  "Premium · Blazer": {
-    "broker": "HDFC",
-    "contest": "HDFC Year End Bonanza",
-    "min_runs": 0,
-    "max_runs": null,
-    "premium_outfit": "blazer",
-    "reference_size": [970, 1621],
-    "template": "hdfc-premium-blazer.png",
-    "photo_box": [195, 171, 775, 532],
-    "photo_background": "template",
-    "collar": [480, 451],
-    "head_width": 195,
-    "name": {"xy": [485, 1111], "max_width": 817, "font_size": 91, "font": "run", "color": "#FFD776", "anchor": "mm", "stroke": 0, "shadow": [2, 5], "shadow_color": "#3B260E", "max_lines": 1},
-    "metadata": {"start": [485, 1290], "bottom": 1403, "max_width": 800, "font_size": 31, "line_height": 37, "color": "#EBCB85", "font": "bold", "anchor": "mm", "uppercase": true, "highlight_reward": false, "order": ["bm", "ch", "rh", "sh", "branch", "zh", "am", "zm", "ftd_runs", "ftd_subscription", "reward_points"], "rows": [["bm", "ch", "rh"], ["sh", "branch", "zh"], ["am", "zm", "reward_points"], ["ftd_runs", "ftd_subscription"]]},
-    "values": {
-      "total_runs": {"xy": [485, 1210], "max_width": 690, "font_size": 68, "font": "run", "color": "#F6D58E", "stroke": 0, "suffix": " RUNS"},
-      "total_fees": {"xy": [485, 1501], "max_width": 708, "font_size": 64, "font": "run", "color": "#FFD776", "stroke": 0, "shadow": [2, 4], "shadow_color": "#5B380F", "prefix": "FEES: "}
-    }
-  },
   "SMC": {
     "broker": "SMC",
     "contest": "SMC Rain of Rewards",
