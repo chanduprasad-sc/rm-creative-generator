@@ -192,20 +192,28 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
                     bgclear_remove_background(photo_path, cutout_input, bgclear_key())
                 summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True)
             except CreativeError as exc:
-                if background_engine != "bgclear" or not (
-                    isinstance(exc, UnusableBgclearCutout)
-                    or str(exc).removeprefix("error: ").startswith(
-                        ("No visible subject in the photo frame", "background removal could not detect a person")
+                retry_standard = background_engine == "cloudinary" or (
+                    background_engine == "bgclear" and (
+                        isinstance(exc, UnusableBgclearCutout)
+                        or str(exc).removeprefix("error: ").startswith(
+                            ("No visible subject in the photo frame", "background removal could not detect a person")
+                        )
                     )
-                ):
+                )
+                if not retry_standard:
                     raise
                 # Use a new cache path so the Standard retry cannot reuse the bad cutout.
                 portrait_cache = temp_dir / "standard-cutout.png"
                 if progress:
                     progress(65, "Retrying the portrait with Standard")
-                summary = render_creative(photo_path, details, output_path, None, portrait_cache, broker)
+                try:
+                    summary = render_creative(photo_path, details, output_path, None, portrait_cache, broker)
+                except CreativeError as fallback_error:
+                    provider = "Cloudinary" if background_engine == "cloudinary" else "bgclear"
+                    raise CreativeError(f"{provider} couldn’t create the image, and the Standard retry failed: {fallback_error}") from None
                 actual_engine = "standard"
-                fallback_notice = "bgclear produced no usable portrait in the frame. Standard was used with automatic framing."
+                provider = "Cloudinary" if background_engine == "cloudinary" else "bgclear"
+                fallback_notice = f"{provider} couldn’t create the image. Standard was used automatically."
         else:
             summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
         if progress:
@@ -460,44 +468,10 @@ with st.container(key="output_controls"):
     want_caption = output_options[1].checkbox("Generate caption", value=True, key="want_caption")
     st.caption("A photo is only needed when generating an image.")
 
-entry_mode = st.radio("RM and performance details", ("Paste details", "Enter fields manually"),
-                      horizontal=True, key="details_entry_mode")
-manual_mode = entry_mode == "Enter fields manually"
-selected_model = None
-if not manual_mode:
-    freeai_ready = bool(secret("FREEAI_API_KEY") or os.environ.get("FREEAI_API_KEY", "").strip())
-    with st.container(key="model_glass"):
-        selected_model = st.radio(
-            "AI Model", (*CLAUDE_MODELS, FREEAI_MODEL) if freeai_ready else tuple(CLAUDE_MODELS),
-            index=0, format_func=MODEL_LABELS.__getitem__, horizontal=True, key="creative_text_model",
-            help="Reads the pasted details. Does not affect photo processing.",
-        )
-if selected_model == FREEAI_MODEL:
-    st.caption("FreeAI sends the pasted text to an external provider. Use only dummy or organization-approved details.")
-
 photo = None
 pasted_photo = None
 background_engine = "standard"
 if want_image:
-    cloudinary_ready = all(cloudinary_credentials())
-    bgclear_ready = bool(bgclear_key())
-    engine_options = ("standard",) + (("cloudinary",) if cloudinary_ready else ()) + (("bgclear",) if bgclear_ready else ())
-    with st.container(key="engine_glass"):
-        background_engine = st.radio(
-            "Background Removal Engine", engine_options,
-            index=0,
-            format_func={"cloudinary": "Cloudinary API (refined)", "standard": "Standard",
-                         "bgclear": "bgclear API (free preview)"}.__getitem__,
-            horizontal=True, key="background_engine_choice",
-        )
-    if background_engine == "cloudinary":
-        st.caption("Cloudinary sends the photo to an external service and uses account credits. Choose Standard for photos not approved for external processing.")
-    elif background_engine == "bgclear":
-        st.caption("bgclear sends the photo to an external service. The cutout is limited to 800 px on its longest side and uses no credits. Use only approved photos.")
-    else:
-        missing_engines = [name for name, ready in (("Cloudinary", cloudinary_ready), ("bgclear", bgclear_ready)) if not ready]
-        if missing_engines:
-            st.caption("An admin can enable " + " and ".join(missing_engines) + " in Streamlit Secrets.")
     source = st.segmented_control("Photo source", ["Upload photo", "Paste photo"], default="Upload photo")
     if source == "Paste photo":
         paste_component = register_component(
@@ -587,7 +561,10 @@ def details_fields(values, key_prefix):
     return details, runs_valid
 
 
-with st.container(key="review_input"):
+with st.expander("RM and performance details", expanded=True):
+    entry_mode = st.radio("How would you like to provide the details?", ("Paste details", "Enter fields manually"),
+                          horizontal=True, key="details_entry_mode")
+    manual_mode = entry_mode == "Enter fields manually"
     manual_details = None
     manual_valid = True
     details_text = ""
@@ -596,7 +573,7 @@ with st.container(key="review_input"):
         manual_details, manual_valid = details_fields({}, f"manual_{broker}_{draft}")
     else:
         details_text = st.text_area(
-        "RM and performance details",
+        "Paste RM details",
         key=f"creative_details_{broker}_{draft}",
         height=190,
         help="Paste the details as you received them, or enter one field per line.",
@@ -617,6 +594,38 @@ with st.container(key="review_input"):
             "Subs fees: 1400"
         ),
         )
+selected_model = None
+if want_image or not manual_mode:
+    with st.expander("Advanced settings · AI model and background removal", expanded=False):
+        if not manual_mode:
+            freeai_ready = bool(secret("FREEAI_API_KEY") or os.environ.get("FREEAI_API_KEY", "").strip())
+            with st.container(key="model_glass"):
+                selected_model = st.radio(
+                    "AI Model", (*CLAUDE_MODELS, FREEAI_MODEL) if freeai_ready else tuple(CLAUDE_MODELS),
+                    index=0, format_func=MODEL_LABELS.__getitem__, horizontal=True, key="creative_text_model",
+                    help="Reads the pasted details. Does not affect photo processing.",
+                )
+        if want_image:
+            cloudinary_ready = all(cloudinary_credentials())
+            bgclear_ready = bool(bgclear_key())
+            engine_options = (("cloudinary",) if cloudinary_ready else ()) + ("standard",) + (("bgclear",) if bgclear_ready else ())
+            with st.container(key="engine_glass"):
+                background_engine = st.radio(
+                    "Background Removal Engine", engine_options, index=0,
+                    format_func={"cloudinary": "Cloudinary API (refined)", "standard": "Standard",
+                                 "bgclear": "bgclear API (free preview)"}.__getitem__,
+                    horizontal=True, key="background_engine_choice",
+                )
+            if not cloudinary_ready:
+                st.caption("Cloudinary is not configured. An admin can enable it in Streamlit Secrets.")
+if want_image and background_engine == "cloudinary":
+    st.caption("Cloudinary sends your photo to an external service and uses credits. If it fails, Standard retries locally. Choose Standard in Advanced settings for photos not approved for external processing.")
+elif want_image and background_engine == "bgclear":
+    st.caption("bgclear sends your photo to an external service. Use only approved photos.")
+if selected_model == FREEAI_MODEL:
+    st.caption("FreeAI sends the pasted text to an external provider. Use only dummy or organization-approved details.")
+
+with st.container(key="review_input"):
     generate_label = "Generate image & caption" if want_image and want_caption else "Generate image" if want_image else "Generate caption"
     submitted = st.button(generate_label, type="primary", width="stretch", disabled=not (want_image or want_caption))
 

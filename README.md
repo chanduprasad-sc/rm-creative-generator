@@ -21,13 +21,13 @@ Streamlit starts each session with Claude Haiku 5.5. To try Sonnet 5.5, open **A
 
 ## Optional Cloudinary background removal
 
-**Standard** is selected by default in **Background Removal Engine**, including after **Start fresh**. Choose **Cloudinary API (refined)** only when needed. To enable that option, add `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` to **Streamlit Cloud → App settings → Secrets**. Keep these credentials out of GitHub.
+**Cloudinary API (refined)** is selected by default when configured; otherwise **Standard** is used. Change the engine in **Advanced settings**. To enable Cloudinary, add `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` to **Streamlit Cloud → App settings → Secrets**. Keep these credentials out of GitHub.
 
-Use only portraits approved for external processing. The app uploads a metadata-stripped portrait as an authenticated asset, retrieves the transparent cutout, then requests deletion. If Cloudinary cannot confirm deletion, check its console for the asset ID logged by the app. Reframing reuses the cutout without another Cloudinary call. Caption-only requests and the Slack bot do not use Cloudinary. If Cloudinary fails or runs out of credits, choose **Standard** and try again.
+Use only portraits approved for external processing. The app uploads a metadata-stripped portrait as an authenticated asset, retrieves the transparent cutout, then requests deletion. If Cloudinary cannot confirm deletion, check its console for the asset ID logged by the app. Reframing reuses the cutout without another Cloudinary call. Caption-only requests and the Slack bot do not use Cloudinary. If Cloudinary can’t produce the image, the app retries with **Standard** and shows a notice.
 
 ### Optional bgclear free preview
 
-Create a preview-only key at [bgclear API Keys & Credits](https://www.bgclear.ai/api-keys/) and set `BGCLEAR_API_KEY` in Streamlit Cloud Secrets. The option appears under **Background Removal Engine** once configured. The app requests zero-credit preview PNGs (longest side up to 800 px) with `store=false`; it never requests full resolution. Choose it only for photos approved for external processing. Standard stays the default, Cloudinary is still available when configured, and Slack is unchanged.
+Create a preview-only key at [bgclear API Keys & Credits](https://www.bgclear.ai/api-keys/) and set `BGCLEAR_API_KEY` in Streamlit Cloud Secrets. The option appears under **Background Removal Engine** once configured. The app requests zero-credit preview PNGs (longest side up to 800 px) with `store=false`; it never requests full resolution. Choose it only for photos approved for external processing. Slack is unchanged.
 
 If bgclear returns an unusable cutout or the cutout is not visible in the photo frame, the app retries the original photo with the local Standard engine and displays a notice. API key and rate-limit errors are still reported directly.
 
