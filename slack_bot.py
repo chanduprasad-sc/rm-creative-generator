@@ -171,19 +171,12 @@ class CreativeBot:
                 folder = Path(directory)
                 photo = download_photo(client, file_id, self.token, folder)
                 stage = "details extraction"
-                outfit = "suit"
-                if broker == "HDFC":
-                    fields = details_text.splitlines()
-                    choices = [match[1].lower() for line in fields if (match := OUTFIT_LINE.fullmatch(line))]
-                    if choices:
-                        outfit = choices[-1]
-                        details_text = "\n".join(line for line in fields if not OUTFIT_LINE.fullmatch(line))
+                details_text = "\n".join(line for line in details_text.splitlines() if not OUTFIT_LINE.fullmatch(line))
                 details = extract_with_claude(details_text, broker, api_key=self.api_key,
                                               model=self.model, on_usage=save_usage)
                 output = folder / "creative.png"
                 stage = "image rendering"
-                rendered = render_creative(photo, details, output, broker=broker,
-                                           **({"premium_outfit": outfit} if outfit != "suit" else {}))
+                render_creative(photo, details, output, broker=broker)
                 caption = build_whatsapp_caption(details, broker)
                 caption = caption.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 caption = caption.replace("```", "''' ")
@@ -193,9 +186,7 @@ class CreativeBot:
                     filename=f"{broker.lower()}-creative.png", title=f"{broker} creative",
                 )
                 stage = "posting the caption"
-                notice = (rendered or {}).get("premium_notice")
-                notify("Your creative is ready.\n" + (notice + "\n" if notice else "")
-                       + "WhatsApp caption (copy the text below):\n```" + caption + "```")
+                notify("Your creative is ready.\nWhatsApp caption (copy the text below):\n```" + caption + "```")
                 delivered = True
         except InputError as exc:
             notify(str(exc))
