@@ -36,7 +36,7 @@ Do not commit real secrets to GitHub. Restart the app after adding the secrets. 
 2. Open the Streamlit app in a new session. Optionally enter your operator name.
 3. Generate image + caption: expect one successful attempt, one image, one caption.
 4. Generate caption only: expect one more attempt and caption, no additional image.
-5. Submit missing required input: expect one failure with category `validation`.
+5. Submit missing required input: expect one blocked attempt with category `validation`.
 6. Adjust a photo: generation totals should not change. Refresh the dashboard; use IST date filters.
 7. Open the `/exec` URL: it must show only the generic health response, never report data.
 
@@ -98,3 +98,15 @@ Save the updated **Code.gs**, run `setupUsageTracking` once as an allowed admin,
 - **UsageSummary**, columns L–S: all-time cost and missing estimates, plus Today, This week (Monday onward), and This month in IST, split by Creative app and Slack. The overview refreshes when usage is logged; use **Usage Dashboard → Refresh sheet overview** on a quiet day. A known ₹0 is not a missing estimate. Slack includes all logged Slack activity in the private overview.
 - **FailedAttempts**: logged failures, newest first, with time, source, broker, failure reason, and error code. Older attempts show the category if no specific reason was logged. No raw error messages are copied.
 - **UsageEvents**: new Source and Failure reason columns, a filter (existing filters are preserved), and an expandable RM/details group. Existing status colors are retained. Slack digest posts remain aggregate-only.
+
+## Creative quality and agent reporting
+
+1. In the existing private Sheet's Apps Script project, update **Code.gs** and **Dashboard.html**, save, and run **setupUsageTracking**. Deploy a new version of the **existing** web app to preserve its URL and secret. Deploy this before the updated app so the receiver accepts feedback and blocked statuses.
+2. Replace **streamlit_app.py**, **usage_tracking.py**, and **.streamlit/config.toml** in the deployed repository. If using the Slack bot, update **slack_bot.py** and **usage_tracking.py** there too.
+3. In Streamlit, choose your agent name, generate an image, and answer the optional Yes/No question. Check the same generation row in **UsageEvents** for outcome, vote, and vote time, and confirm that **CreativeQuality** changes. Two retries of one vote do not create extra ratings.
+
+**CreativeQuality** shows agent totals and overall totals for website image requests. Names are self-reported and consolidated case-insensitively; blanks are grouped as unassigned. Slack and caption-only requests are excluded from this tab. Older images are counted but unrated; older failures without a known stage are shown as unknown when the logged mode indicates an image was requested.
+
+- **Quality success rate:** Yes ÷ (Yes + No). A missing answer is never a No. No ratings means the rate stays blank.
+- **Render success rate:** images created ÷ (images created + render failures). Claude extraction errors and invalid/missing inputs are shown as blocked before render, not as creative failures.
+- Feedback is optional, one vote per generated image request. Details corrections, recrops, and retries to save a vote do not count as new creative generations.

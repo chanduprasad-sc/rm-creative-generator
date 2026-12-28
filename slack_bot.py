@@ -98,7 +98,8 @@ def log_attempt(body, event, broker, started, usage, delivered, *, creative_deta
         record_event(
             {"usage_session_id": session_id, "usage_operator": f"Slack {user}"},
             os.getenv("USAGE_WEBHOOK_URL", ""), os.getenv("USAGE_WEBHOOK_SECRET", ""),
-            broker=broker, output_mode="Image + caption", status="success" if delivered else "failure",
+            broker=broker, output_mode="Image + caption", status=(
+                "success" if delivered else "blocked" if failure_reason in ("photo_download", "details_extraction") else "failure"),
             slack_channel_id=event["channel"],
             creative_details=creative_details,
             failure_reason=failure_reason,

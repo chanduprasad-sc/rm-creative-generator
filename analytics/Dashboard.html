@@ -14,8 +14,8 @@ $('end').value=today;$('start').value=today.slice(0,8)+'01';
 function text(tag,value){const e=document.createElement(tag);e.textContent=value;return e;}
 function table(title,rows){
  $('reports').append(text('h2',title));const t=document.createElement('table');
- const h=document.createElement('tr');['Name / date','Attempts','Successful','Failures','Images','Captions'].forEach(x=>h.append(text('th',x)));t.append(h);
- rows.forEach(r=>{const tr=document.createElement('tr');['label','attempts','successes','failures','images','captions'].forEach(k=>tr.append(text('td',r[k])));t.append(tr)});
+ const h=document.createElement('tr');['Name / date','Attempts','Successful','Failures','Blocked','Images','Captions'].forEach(x=>h.append(text('th',x)));t.append(h);
+ rows.forEach(r=>{const tr=document.createElement('tr');['label','attempts','successes','failures','blocked','images','captions'].forEach(k=>tr.append(text('td',r[k])));t.append(tr)});
  if(!rows.length){const tr=document.createElement('tr');tr.append(text('td','No events in this range'));t.append(tr)}$('reports').append(t);
 }
 function recentTable(rows){
@@ -36,12 +36,12 @@ function refresh(){
  $('refresh').disabled=true;$('status').textContent='Loading…';
  google.script.run.withSuccessHandler(data=>{
   $('cards').replaceChildren();$('reports').replaceChildren();
-  const metrics={'Session visits':data.totals.visits,'Sessions with attempts':data.sessions,'Named operators':data.namedOperators,'Attempts':data.totals.attempts,'Successful runs':data.totals.successes,'Failures':data.totals.failures,'Images':data.totals.images,'Captions':data.totals.captions};
+  const metrics={'Session visits':data.totals.visits,'Sessions with attempts':data.sessions,'Named operators':data.namedOperators,'Attempts':data.totals.attempts,'Successful runs':data.totals.successes,'Failures':data.totals.failures,'Blocked':data.totals.blocked,'Images':data.totals.images,'Captions':data.totals.captions};
   Object.entries(metrics).forEach(([k,v])=>{const c=text('div',k);c.className='card';c.append(text('strong',v));$('cards').append(c)});
   table('Daily generation usage',data.days);table('HDFC / SMC split (generation attempts)',data.brokers);table('Operators / anonymous sessions',data.users);
   recentTable(data.recent);
   $('reports').append(text('h2','Failure categories'));Object.entries(data.errors).forEach(([k,v])=>$('reports').append(text('p',k+': '+v)));
-  $('status').textContent='Updated. Outputs count only fully successful generation actions. Photo adjustments are excluded.';$('refresh').disabled=false;
+  $('status').textContent='Updated. Blocked requests are shown separately. See the CreativeQuality tab for per-agent image counts and feedback. Photo adjustments are excluded.';$('refresh').disabled=false;
  }).withFailureHandler(err=>{$('status').textContent=err.message||'Access denied or report unavailable.';$('refresh').disabled=false;}).getDashboardData($('start').value,$('end').value);
 }refresh();
 </script></body></html>

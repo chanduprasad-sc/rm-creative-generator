@@ -4,7 +4,7 @@ const CREATIVE_FIELDS = ['rm_name', 'branch', 'bm', 'ch', 'sh', 'rh', 'zh', 'am'
 const HEADERS = ['event_id', 'timestamp', 'session_id', 'operator', 'action', 'broker',
   'status', 'images', 'captions', 'error_code', 'duration_ms', 'received_at',
   'output_mode', 'input_tokens', 'output_tokens', 'total_tokens', 'estimated_cost_inr', 'slack_channel_id',
-  ...CREATIVE_FIELDS, 'source', 'failure_reason'];
+  ...CREATIVE_FIELDS, 'source', 'failure_reason', 'creative_outcome', 'quality_feedback', 'feedback_at'];
 const FAILURE_REASONS = {
   no_output: 'No output selected', missing_photo: 'Missing RM photo',
   missing_details: 'Missing RM details', photo_format: 'Unsupported photo format',
@@ -15,8 +15,12 @@ const FAILURE_REASONS = {
   unexpected: 'Unexpected generation error',
   validation: 'Input validation failed', generation_error: 'Generation failed (stage not recorded)',
   unexpected_error: 'Unexpected generation error',
+  invalid_manual_details: 'Invalid manual details',
 };
 const OUTPUT_MODES = ['Image + caption', 'Image only', 'Caption only', 'No output selected'];
+const CREATIVE_OUTCOMES = ['created', 'render_failed', 'blocked', 'not_requested'];
+const FEEDBACK_COLUMN = HEADERS.indexOf('quality_feedback') + 1;
+const QUALITY_TAB = 'CreativeQuality';
 const SUMMARY_TAB = 'UsageSummary';
 
 function ensureSummary_(ss) {
@@ -134,6 +138,14 @@ function failureLabel_(reason, code) {
     ? FAILURE_REASONS[key] : '').find(Boolean) || 'Failure reason not recorded';
 }
 
+function attemptStatus_(row) {
+  // Classify known historical blockers in reports without rewriting raw logs.
+  return row[6] === 'failure' && (row[34] === 'blocked' || row[9] === 'validation' ||
+    ['Could not extract creative details', 'HDFC total runs missing',
+      'Slack photo could not be downloaded or read'].includes(row[33]))
+    ? 'blocked' : row[6];
+}
+
 function overviewRows_(rows, today) {
   const date = new Date(today + 'T00:00:00Z');
   const isoDay = value => value.toISOString().slice(0, 10);
@@ -146,8 +158,9 @@ function overviewRows_(rows, today) {
     const day = usageDay_(row[1]), source = usageSource_(row);
     overview.forEach(item => {
       if (day < item[1] || day > today || source !== item[2]) return;
-      if (row[6] === 'success') { item[3] += Number(row[7]) || 0; item[4] += Number(row[8]) || 0; }
-      if (row[6] === 'failure') item[5]++;
+      item[3] += Number(row[7]) || 0;
+      item[4] += Number(row[8]) || 0;
+      if (attemptStatus_(row) === 'failure') item[5]++;
       if (typeof row[16] === 'number' && Number.isFinite(row[16])) item[6] += row[16];
       else item[7]++;
     });
@@ -172,14 +185,53 @@ function refreshUsageOverview() {
   if (!events) throw new Error('Run setupUsageTracking first.');
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
-  try { refreshUsageOverview_(ensureSummary_(ss), readUsageRows_(events)); }
+  try {
+    refreshUsageOverview_(ensureSummary_(ss), readUsageRows_(events));
+    setupCreativeQuality_(ss);
+  }
   finally { lock.releaseLock(); }
+}
+
+function setupCreativeQuality_(ss) {
+  const sheet = ss.getSheetByName(QUALITY_TAB) || ss.insertSheet(QUALITY_TAB);
+  sheet.getRange('A1').setValue('Creative quality by agent').setFontSize(18).setFontWeight('bold');
+  sheet.getRange('A2').setValue('Quality success = Yes ÷ (Yes + No). Unrated images and pre-render blockers are excluded.');
+  sheet.getRange('A3').setValue('This report covers Creative app images only. Agent names are self-reported; blank names are grouped as Unassigned.');
+  sheet.getRange('A4').setValue('Render success = images created ÷ (images created + render failures). Older failures without a known stage are excluded.');
+  sheet.getRange('A6:K6').setValues([['Agent', 'Image requests', 'Images created', 'Render failures',
+    'Blocked before render', 'Unknown outcome', 'Yes', 'No', 'Unrated images',
+    'Quality success rate', 'Render success rate']]).setFontWeight('bold').setBackground('#E5EEFF').setFontColor('#123463');
+  sheet.getRange('A7').setValue('All agents');
+  sheet.getRange('A7:K7').setFontWeight('bold').setBackground('#F0F5FF');
+  sheet.getRange('B7:I7').setFormulas([Array.from('BCDEFGHI', col => '=SUM(' + col + '8:' + col + ')')]);
+  sheet.getRange('J7:K7').setFormulas([['=IFERROR(G7/(G7+H7),"")', '=IFERROR(C7/(C7+D7),"")']]);
+  sheet.getRange('A8').setFormula(
+    '=IFNA(ARRAYFORMULA(LET(op,UsageEvents!D2:D,act,UsageEvents!E2:E,imgs,UsageEvents!H2:H,mode,UsageEvents!M2:M,' +
+    'source,UsageEvents!AG2:AG,stage,UsageEvents!AH2:AH,code,UsageEvents!J2:J,' +
+    'outcome,UsageEvents!AI2:AI,vote,UsageEvents!AJ2:AJ,' +
+    'isimage,((imgs=1)+(mode="Image only")+(mode="Image + caption")+(outcome="created")+(outcome="blocked")+(outcome="render_failed"))>0,' +
+    'made,imgs=1,renderbad,((outcome="render_failed")+((outcome="")*(stage="Image generation failed")))>0,' +
+    'blocked,((outcome="blocked")+((outcome="")*((code="validation")+(stage="Could not extract creative details")+' +
+    '(stage="HDFC total runs missing"))))>0,' +
+    'query(FILTER(HSTACK(IF(LEN(TRIM(op)),PROPER(TRIM(op)),"Unassigned"),N(isimage),N(made),N(renderbad),' +
+    'N(blocked),N((made+renderbad+blocked)=0),N(made*(vote="Yes")),N(made*(vote="No")),N(made*(vote<>"Yes")*(vote<>"No"))),' +
+    '(act="generate")*(source="Creative app")*isimage),' +
+    '"select Col1,sum(Col2),sum(Col3),sum(Col4),sum(Col5),sum(Col6),sum(Col7),sum(Col8),sum(Col9) ' +
+    'group by Col1 order by sum(Col3) desc,Col1 label Col1 \'\',sum(Col2) \'\',sum(Col3) \'\',sum(Col4) \'\',sum(Col5) \'\',sum(Col6) \'\',' +
+    'sum(Col7) \'\',sum(Col8) \'\',sum(Col9) \'\'",0))),"")');
+  sheet.getRange('J8:K8').setFormulas([[ '=ARRAYFORMULA(IFERROR(G8:G/(G8:G+H8:H),""))',
+    '=ARRAYFORMULA(IFERROR(C8:C/(C8:C+D8:D),""))' ]]);
+  sheet.getRange('J7:K').setNumberFormat('0.0%');
+  sheet.setFrozenRows(6);
+  sheet.setColumnWidth(1, 185);
+  sheet.setColumnWidths(2, 10, 145);
+  sheet.setColumnWidth(5, 165);
 }
 
 function setupUsageViews_(ss, sheet, summary) {
   const rows = readUsageRows_(sheet);
   if (rows.length) sheet.getRange(2, 33, rows.length, 2).setValues(rows.map(row =>
-    [usageSource_(row), row[6] === 'failure' ? (row[33] || failureLabel_(null, row[9])) : '']));
+    [usageSource_(row), ['failure', 'blocked'].includes(row[6]) ? (row[33] || failureLabel_(null, row[9])) : '']));
   // Preserve any existing filter configuration and column groups.
   if (!sheet.getFilter()) sheet.getRange('A:AH').createFilter();
   if (Array.from({length: CREATIVE_FIELDS.length}, (_, i) => sheet.getColumnGroupDepth(19 + i)).every(depth => !depth)) {
@@ -200,7 +252,9 @@ function setupUsageViews_(ss, sheet, summary) {
     .setFontWeight('bold').setBackground('#F1F3F4');
   failures.getRange('A2').setFormula('=IFNA(SORT(FILTER(HSTACK(UsageEvents!B2:B,UsageEvents!AG2:AG,' +
     'UsageEvents!F2:F,UsageEvents!AH2:AH,UsageEvents!J2:J),UsageEvents!E2:E="generate",' +
-    'UsageEvents!G2:G="failure"),1,FALSE),"")');
+    'UsageEvents!G2:G="failure",UsageEvents!AI2:AI<>"blocked",UsageEvents!J2:J<>"validation",' +
+    'UsageEvents!AH2:AH<>"Could not extract creative details",UsageEvents!AH2:AH<>"HDFC total runs missing",' +
+    'UsageEvents!AH2:AH<>"Slack photo could not be downloaded or read"),1,FALSE),"")');
   failures.setFrozenRows(1);
   failures.setColumnWidth(1, 225);
   failures.setColumnWidth(4, 315);
@@ -235,6 +289,7 @@ function setupUsageTracking() {
   const summary = ensureSummary_(ss);
   upgradeUsageSheetDisplay_(sheet, summary);
   setupUsageViews_(ss, sheet, summary);
+  setupCreativeQuality_(ss);
   refreshUsageSummary_(summary, readUsageRows_(sheet), visitIndex_(summary));
   onOpen();
 }
@@ -249,8 +304,9 @@ function formatUsageStatuses() {
 function applyUsageStatusColors_(sheet) {
   const styles = [
     {range: 'G2:G', formula: '=$G2="failure"', background: '#FCE8E6', foreground: '#8C1D18'},
-    {range: 'J2:J', formula: '=$J2<>""', background: '#FCE8E6', foreground: '#8C1D18'},
+    {range: 'J2:J', formula: '=$J2<>""', background: '#FFF4D1', foreground: '#694D00'},
     {range: 'G2:G', formula: '=$G2="success"', background: '#E6F4EA', foreground: '#146C2E'},
+    {range: 'G2:G', formula: '=$G2="blocked"', background: '#FFF4D1', foreground: '#694D00'},
   ];
   const managed = styles.map(style => SpreadsheetApp.newConditionalFormatRule()
     .whenFormulaSatisfied(style.formula).setBackground(style.background)
@@ -342,15 +398,19 @@ function creativeCells_(details) {
 function validateEvent_(e) {
   if (!e || !/^[a-f0-9-]{36}$/i.test(e.event_id || '') ||
       !/^[a-f0-9-]{36}$/i.test(e.session_id || '') ||
-      !['visit', 'generate'].includes(e.action) ||
+      !['visit', 'generate', 'feedback'].includes(e.action) ||
       !['HDFC', 'SMC'].includes(e.broker) ||
-      !['success', 'failure'].includes(e.status) ||
+      !['success', 'failure', 'blocked'].includes(e.status) ||
       ![0, 1].includes(e.images) || ![0, 1].includes(e.captions) ||
       !['', 'validation', 'generation_error', 'unexpected_error'].includes(e.error_code) ||
       !Number.isFinite(e.duration_ms) || e.duration_ms < 0 || e.duration_ms > 86400000 ||
       !Number.isFinite(Date.parse(e.timestamp))) throw new Error('Invalid event');
-  if ((e.action !== 'generate' || e.status !== 'success') && (e.images || e.captions))
+  if ((e.action !== 'generate' || e.status === 'blocked') && (e.images || e.captions))
     throw new Error('Invalid output counts');
+  if (e.action === 'feedback' && (!/^[a-f0-9-]{36}$/i.test(e.generation_id || '') ||
+      !['Yes', 'No'].includes(e.feedback))) throw new Error('Invalid feedback');
+  if (e.creative_outcome != null && (e.action !== 'generate' || !CREATIVE_OUTCOMES.includes(e.creative_outcome) ||
+      (e.creative_outcome === 'created') !== (e.images === 1))) throw new Error('Invalid creative outcome');
   if ((e.output_mode != null && !OUTPUT_MODES.includes(e.output_mode)) ||
       [e.input_tokens, e.output_tokens].some(n => n != null && (!Number.isSafeInteger(n) || n < 0)) ||
       (e.cost_inr != null && (!Number.isFinite(e.cost_inr) || e.cost_inr < 0)) ||
@@ -383,11 +443,16 @@ function doPost(e) {
     const received = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd HH:mm:ss') + ' IST';
     const rows = [];
     const visits = [];
+    const feedback = [];
     events.forEach(v => {
       if (ids.has(v.event_id) || visitIndex.has(v.event_id)) return;
       ids.add(v.event_id);
       if (v.action === 'visit') {
         visits.push([v.event_id, usageDay_(v.timestamp)]);
+        return;
+      }
+      if (v.action === 'feedback') {
+        feedback.push(v);
         return;
       }
       rows.push([v.event_id, usageTimestampIst_(v.timestamp), v.session_id,
@@ -398,7 +463,7 @@ function doPost(e) {
         v.cost_inr == null ? '' : v.cost_inr, v.slack_channel_id || '', ...creativeCells_(v.creative_details),
         v.slack_channel_id || (v.source !== 'app' && /^Slack [UW][A-Z0-9]+$/.test(String(v.operator || '')))
           ? 'Slack' : 'Creative app',
-        v.status === 'failure' ? failureLabel_(v.failure_reason, v.error_code) : '']);
+        ['failure', 'blocked'].includes(v.status) ? failureLabel_(v.failure_reason, v.error_code) : '', v.creative_outcome || '', '', '']);
     });
     saveVisits_(summary, visitIndex, visits);
     if (rows.length) {
@@ -406,13 +471,34 @@ function doPost(e) {
       sheet.getRange(n + 1, 1, rows.length, HEADERS.length).setValues(rows);
     }
     const allRows = previous.concat(rows);
-    refreshUsageSummary_(summary, allRows, visitIndex);
-    refreshUsageOverview_(summary, allRows);
+    const indexById = new Map(allRows.map((row, index) => [row[0], index]));
+    const rejected = [];
+    feedback.forEach(v => {
+      const index = indexById.get(v.generation_id);
+      const row = allRows[index];
+      if (!row || row[4] !== 'generate' || row[7] !== 1 || row[2] !== v.session_id || row[5] !== v.broker ||
+          usageSource_(row) !== 'Creative app') {
+        rejected.push(v.event_id);
+        return;
+      }
+      if (row[FEEDBACK_COLUMN - 1] && row[FEEDBACK_COLUMN - 1] !== v.feedback) {
+        rejected.push(v.event_id);
+        return;
+      }
+      if (row[FEEDBACK_COLUMN - 1]) return; // Same vote retried; never count twice.
+      const timestamp = usageTimestampIst_(v.timestamp);
+      sheet.getRange(index + 2, FEEDBACK_COLUMN, 1, 2).setValues([[v.feedback, timestamp]]);
+      row[FEEDBACK_COLUMN - 1] = v.feedback;
+    });
+    if (rows.length || visits.length) {
+      refreshUsageSummary_(summary, allRows, visitIndex);
+      refreshUsageOverview_(summary, allRows);
+    }
     const failures = ss.getSheetByName('FailedAttempts');
     if (failures && rows.some(row => row[6] === 'failure'))
       ensureSummaryRows_(failures, 1 + allRows.filter(row => row[4] === 'generate' && row[6] === 'failure').length);
     SpreadsheetApp.flush();
-    return json_({ok: true});
+    return json_({ok: true, rejected});
   } catch (err) {
     return json_({ok: false}); // Do not expose sheet IDs, names, or secret values.
   } finally {
@@ -430,7 +516,7 @@ function getDashboardData(start, end) {
 }
 
 function summarize_(rows, start, end, visitIndex = new Map()) {
-  const totals = {visits: 0, attempts: 0, successes: 0, failures: 0, images: 0, captions: 0};
+  const totals = {visits: 0, ...emptyCounts_('All agents')};
   const days = {}, users = {}, brokers = {}, errors = {}, sessions = new Set(), names = new Set();
   const recent = [];
   visitIndex.forEach(day => { if (day >= start && day <= end) totals.visits++; });
@@ -439,10 +525,11 @@ function summarize_(rows, start, end, visitIndex = new Map()) {
     if (day < start || day > end) return;
     if (r[4] === 'visit') { if (!visitIndex.has(r[0])) totals.visits++; return; }
     if (r[4] !== 'generate') return;
+    const status = attemptStatus_(r);
     sessions.add(r[2]);
     if (r[3]) names.add(String(r[3]).toLowerCase());
     recent.push({time: Utilities.formatDate(new Date(r[1]), 'Asia/Kolkata', 'yyyy-MM-dd HH:mm:ss'),
-      user: String(r[3] || 'Anonymous ' + r[2].slice(0, 8)), broker: r[5], status: r[6],
+      user: String(r[3] || 'Anonymous ' + r[2].slice(0, 8)), broker: r[5], status,
       mode: r[12] || (r[7] && r[8] ? 'Image + caption' : r[7] ? 'Image only' : r[8] ? 'Caption only' : '—'),
       tokens: typeof r[15] === 'number' ? r[15] : null, cost: typeof r[16] === 'number' ? r[16] : null});
     const userKey = r[3] ? 'name:' + String(r[3]).toLowerCase() : 'session:' + r[2];
@@ -452,10 +539,13 @@ function summarize_(rows, start, end, visitIndex = new Map()) {
     const groups = [totals, days[day], users[userKey], brokers[r[5]]];
     groups.forEach(g => {
       g.attempts++;
-      if (r[6] === 'success') { g.successes++; g.images += Number(r[7]); g.captions += Number(r[8]); }
+      if (status === 'success') g.successes++;
+      else if (status === 'blocked') g.blocked++;
       else g.failures++;
+      g.images += Number(r[7]) || 0;
+      g.captions += Number(r[8]) || 0;
     });
-    if (r[6] === 'failure') errors[r[9] || 'unknown'] = (errors[r[9] || 'unknown'] || 0) + 1;
+    if (status === 'failure') errors[r[9] || 'unknown'] = (errors[r[9] || 'unknown'] || 0) + 1;
   });
   return {totals, sessions: sessions.size, namedOperators: names.size,
     days: Object.values(days).sort((a,b) => b.label.localeCompare(a.label)),
@@ -465,5 +555,5 @@ function summarize_(rows, start, end, visitIndex = new Map()) {
 }
 
 function emptyCounts_(label) {
-  return {label: label, attempts: 0, successes: 0, failures: 0, images: 0, captions: 0};
+  return {label: label, attempts: 0, successes: 0, failures: 0, blocked: 0, images: 0, captions: 0};
 }
