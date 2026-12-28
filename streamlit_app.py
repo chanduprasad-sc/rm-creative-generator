@@ -14,6 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import streamlit as st
 from streamlit.components.v1 import html as component_html
@@ -65,12 +66,13 @@ def render_copy_caption(caption: str) -> None:
     <style>
       body { margin:0; font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
       button { width:100%; min-height:52px; padding:12px 20px; border:0; border-radius:10px;
-        background:#F3B532; color:#21180A; font-size:18px; font-weight:700; cursor:pointer;
+        background:#1559be; color:white; font-size:17px; font-weight:650; cursor:pointer;
         display:flex; align-items:center; justify-content:center; gap:10px; }
-      button:hover { background:#FFCA58; }
-      button:focus-visible { outline:3px solid #388BFD; outline-offset:-3px; }
-      button.copied { background:#89D9A5; }
-      #status { margin:8px 0 0; font-size:13px; line-height:18px; color:#8190A5; }
+      button:hover { background:#104caa; }
+      button:focus-visible { outline:3px solid white; outline-offset:-5px; }
+      button.copied { background:#186347; }
+      #status { margin:8px 0 0; font-size:13px; line-height:18px; color:#135099; }
+      @media (prefers-color-scheme: dark) { #status { color:#a8ceff; } }
     </style>
     <button type="button" id="copy-caption" aria-label="Copy WhatsApp caption to clipboard">
       <span aria-hidden="true">📋</span> Copy caption
@@ -239,33 +241,52 @@ st.set_page_config(page_title="RM Creative Generator", page_icon="🏆", layout=
 
 st.html("""
 <style>
+  [data-testid="stAppViewContainer"] {
+    --studio-blue: #1766d5;
+    background-image: radial-gradient(ellipse 42rem 24rem at 12% 3%, #418cff25, transparent),
+                      radial-gradient(ellipse 36rem 28rem at 99% 27%, #59bfff17, transparent);
+  }
+  [data-testid="stMainBlockContainer"], [data-testid="stMainBlockContainer"] button,
+  [data-testid="stMainBlockContainer"] input, [data-testid="stMainBlockContainer"] textarea {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
   [data-testid="stMainBlockContainer"] {
     max-width: 55rem;
     padding-top: clamp(3.25rem, 8vw, 5rem);
     padding-bottom: 3rem;
   }
   .studio-intro {
-    padding: 0 0 1.25rem;
-    border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    padding: 1.4rem 1.55rem;
+    border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+    border-radius: 1.6rem;
+    background: linear-gradient(135deg, #488df42c, #73bfff09 72%);
+    box-shadow: inset 0 1px 0 #ffffff35, 0 .75rem 2.5rem #071d4515;
+    -webkit-backdrop-filter: blur(15px) saturate(130%);
+    backdrop-filter: blur(15px) saturate(130%);
     margin-bottom: .5rem;
   }
   .studio-intro h1 {
-    font-size: clamp(1.95rem, 5vw, 3rem);
+    font-size: 2.65rem;
     line-height: 1.08;
-    letter-spacing: -.045em;
+    letter-spacing: -.037em;
     margin: .35rem 0 .65rem;
     padding: 0;
   }
-  .studio-intro p { margin: 0; max-width: 38rem; }
+  .studio-intro p { margin: 0; max-width: 38rem; text-wrap: pretty; }
+  .studio-intro h1, .studio-step h2 { text-wrap: balance; }
+  @media (max-width: 540px) {
+    .studio-intro { padding: 1.15rem; }
+    .studio-intro h1 { font-size: 1.95rem; }
+  }
   .studio-kicker {
     display: block; font-size: .75rem; font-weight: 750;
     letter-spacing: .1em; text-transform: uppercase;
   }
   .studio-kicker::before {
     content: ""; display: inline-block; width: 1.25em; height: .2em;
-    margin-right: .65em; vertical-align: .24em; background: #D89521;
+    margin-right: .65em; vertical-align: .24em; background: #4e9afa;
   }
-  .st-key-campaign_controls, .st-key-output_controls, .st-key-pasted_photo_ready {
+  .st-key-campaign_controls, .st-key-output_controls, .st-key-pasted_photo_ready, .st-key-creative_feedback {
     background: color-mix(in srgb, currentColor 4%, transparent);
     padding: clamp(.75rem, 2.5vw, 1.25rem);
     border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
@@ -276,9 +297,9 @@ st.html("""
   .st-key-campaign_controls, .st-key-output_controls {
     background: transparent;
     background: linear-gradient(128deg,
-      color-mix(in srgb, currentColor 9%, transparent),
-      color-mix(in srgb, currentColor 4%, transparent) 72%);
-    border: 1px solid color-mix(in srgb, currentColor 21%, transparent);
+      color-mix(in srgb, #4d97ff 14%, transparent),
+      color-mix(in srgb, currentColor 4%, transparent) 80%);
+    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
     border-radius: 1.25rem;
     box-shadow: inset 0 1px 0 color-mix(in srgb, currentColor 12%, transparent),
                 0 .4rem 1.35rem color-mix(in srgb, #061329 9%, transparent);
@@ -302,8 +323,8 @@ st.html("""
   .st-key-engine_glass [role="radiogroup"] { flex-wrap: wrap; gap: .45rem; }
   .st-key-model_glass label:has(input:checked),
   .st-key-engine_glass label:has(input:checked) {
-    border-color: #b5802f;
-    background: color-mix(in srgb, #efb54c 13%, transparent);
+    border-color: #4586de;
+    background: color-mix(in srgb, #4d97ff 17%, transparent);
   }
   .st-key-model_glass label:has(input:focus-visible),
   .st-key-engine_glass label:has(input:focus-visible) {
@@ -311,10 +332,26 @@ st.html("""
     outline-offset: 2px;
   }
   .st-key-review_input button,
-  .st-key-download_creative button {
+  .st-key-download_creative button,
+  .st-key-creative_feedback button {
     border-radius: 999px;
     box-shadow: inset 0 1px 0 color-mix(in srgb, white 35%, transparent);
   }
+  .st-key-review_input button:not(:disabled) {
+    color: #fff;
+    border-color: #1559be;
+    background: linear-gradient(180deg, #226ccc, #124ca9);
+  }
+  .st-key-review_input button:not(:disabled):hover {
+    color: #fff;
+    background: #124ca9;
+  }
+  .st-key-review_input button:focus-visible, .st-key-creative_feedback button:focus-visible {
+    outline: 2px solid #4e9afa;
+    outline-offset: 3px;
+  }
+  .st-key-creative_feedback { margin-top: .65rem; background: #498cf011; }
+  .st-key-creative_feedback button { min-height: 2.75rem; }
   .st-key-review_input button:not(:disabled):active,
   .st-key-download_creative button:not(:disabled):active { transform: scale(.985); }
   @media (prefers-reduced-motion: reduce) {
@@ -334,11 +371,10 @@ st.html("""
   .studio-orbit {
     flex:none; width:1.65rem; height:1.65rem; border-radius:50%;
     border:2px solid color-mix(in srgb, currentColor 20%, transparent);
-    border-top-color:#d89521; border-right-color:#d89521;
+    border-top-color:#4e9afa; border-right-color:#4e9afa;
     animation:studio-spin 850ms linear infinite;
   }
   .studio-busy small { display:block; }
-  .studio-intro { animation:studio-enter 220ms cubic-bezier(.23,1,.32,1) both; }
   @keyframes studio-spin { to { transform:rotate(1turn); } }
   @keyframes studio-enter { from { opacity:.65; transform:translateY(3px); } }
   @media (prefers-reduced-motion: reduce) {
@@ -525,7 +561,7 @@ if want_image:
 if pasted_photo is not None:
     st.html("""<style>
       .st-key-pasted_photo_ready {
-        border-inline-start: 3px solid #20A57A;
+        border-color: #20A57A;
         animation:photo-ready 220ms ease-out both;
       }
       @keyframes photo-ready { from { opacity:0.72; transform:translateY(4px); } }
@@ -653,7 +689,9 @@ if submitted:
     st.session_state["last_claude_usage"] = None
     st.session_state["last_usage_reused"] = False
     usage_started = time.monotonic()
-    usage_status, usage_error = "failure", "validation"
+    usage_status, usage_error = "blocked", "validation"
+    generation_id = str(uuid4())
+    creative_outcome = "blocked" if want_image else "not_requested"
     failure_reason = None
     usage_images = usage_captions = 0
     usage_details = manual_details
@@ -685,7 +723,9 @@ if submitted:
             st.error("Choose a non-empty photograph that is 12 MB or smaller.")
         else:
             bar = st.progress(0, text="0% · Starting")
+            generation_progress = {"percent": 0}
             def report_progress(percent, label):
+                generation_progress["percent"] = percent
                 bar.progress(percent, text=f"{percent}% · {label}")
             try:
                 with studio_busy("Creating your outputs", "Progress follows completed steps, not an estimated time."):
@@ -695,13 +735,21 @@ if submitted:
                         reviewed_details=manual_details, progress=report_progress,
                     )
                     new_result["revision"] = st.session_state.get("result_revision", 0) + 1
+                    new_result["generation_id"] = generation_id
                     st.session_state["result_revision"] = new_result["revision"]
                     st.session_state["result"] = new_result
                     st.session_state["edit_photo"] = False
                     reset_result_framing()
-                    usage_status, usage_error = "success", ""
                     usage_images = int(bool(st.session_state["result"].get("image")))
                     usage_captions = int(bool(st.session_state["result"].get("caption")))
+                    if usage_images:
+                        creative_outcome = "created"
+                    if (not want_image or usage_images) and (not want_caption or usage_captions):
+                        usage_status, usage_error = "success", ""
+                    else:
+                        usage_status, usage_error = "failure", "generation_error"
+                        if want_image and not usage_images:
+                            creative_outcome = "render_failed"
                     report_progress(100, "Ready")
             except CreativeError as exc:
                 bar.empty()
@@ -715,11 +763,15 @@ if submitted:
             if (not manual_mode and parsed.get("text") == details_text.strip() and parsed.get("model") == selected_model
                     and parsed.get("broker") == broker):
                 usage_details = parsed.get("details")
-            if usage_status == "failure":
+            if usage_status != "success":
+                if generation_progress["percent"] >= 30:
+                    usage_status = "failure"
+                if want_image and generation_progress["percent"] >= 50 and not usage_images:
+                    creative_outcome = "render_failed"
                 failure_reason = (
                     "details_extraction" if usage_details is None else
                     "missing_runs" if want_image and broker == "HDFC" and usage_details.get("total_runs") is None else
-                    "image_generation" if want_image else "unexpected"
+                    "image_generation" if creative_outcome == "render_failed" else "unexpected"
                 )
     attempt_usage = st.session_state["last_claude_usage"] or {}
     if manual_mode or st.session_state["last_usage_reused"] or usage_error == "validation":
@@ -728,7 +780,8 @@ if submitted:
         attempt_usage = {"cost": 0}  # No Claude call for this route.
     output_mode = {(True, True): "Image + caption", (True, False): "Image only",
                    (False, True): "Caption only", (False, False): "No output selected"}
-    track_usage(status=usage_status, images=usage_images, captions=usage_captions,
+    track_usage(event_id=generation_id, creative_outcome=creative_outcome,
+                status=usage_status, images=usage_images, captions=usage_captions,
                 failure_reason=failure_reason,
                 creative_details=usage_details,
                 output_mode=output_mode[(want_image, want_caption)],
@@ -746,6 +799,9 @@ def update_result(result, *, details=None, framing=None):
     if result.get("caption_variant") is not None:
         updated["caption_variant"] = result["caption_variant"]
     updated["revision"] = result.get("revision", 0)
+    for key in ("generation_id", "quality_feedback", "feedback_pending"):
+        if key in result:
+            updated[key] = result[key]
     st.session_state["result"] = updated
     return updated
 
@@ -820,10 +876,10 @@ if result and want_image and result.get("image"):
                                '<button type="button" id="copy-image">Copy Image</button></div><p role="status"></p>',
         css=""".image-actions { display:flex; flex-wrap:wrap; gap:0.5rem; }
           button { flex:1 1 14rem; min-height:48px; font:600 1rem system-ui; cursor:pointer;
-          border-radius:999px; border:1px solid #0F766E; color:#FFFFFF;
-          background:#0F766E; padding:0.5rem 1rem; box-shadow:inset 0 1px 0 #ffffff55; }
-          button:hover:not(:disabled) { background:#115E59; }
-          button:active:not(:disabled) { background:#134E4A; }
+          border-radius:999px; border:1px solid #1559be; color:#FFFFFF;
+          background:#1559be; padding:0.5rem 1rem; box-shadow:inset 0 1px 0 #ffffff55; }
+          button:hover:not(:disabled) { background:#104caa; }
+          button:active:not(:disabled) { background:#103e84; }
           button:focus-visible { outline:2px solid #FFFFFF; outline-offset:-5px; }
           #copy-image { color:var(--st-text-color); background:var(--st-secondary-background-color);
             border-color:var(--st-text-color); }
@@ -862,12 +918,42 @@ if result and want_image and result.get("unsupported_fields"):
     st.info(message + ": " + ", ".join(result["unsupported_fields"]))
 
 if show_results:
+    if want_image and result.get("image") and result.get("generation_id") and (
+        (secret("USAGE_WEBHOOK_URL") or os.environ.get("USAGE_WEBHOOK_URL"))
+        and (secret("USAGE_WEBHOOK_SECRET") or os.environ.get("USAGE_WEBHOOK_SECRET"))
+    ):
+        with st.container(key="creative_feedback"):
+            st.markdown("**Is this creative proper?**")
+            st.caption("Optional · Your answer helps us measure creative quality.")
+            if result.get("quality_feedback"):
+                st.caption(f"Feedback saved: {result['quality_feedback']}. Thank you.")
+            else:
+                pending = result.get("feedback_pending")
+                generation_id = result["generation_id"]
+                if pending:
+                    st.caption(f"Your answer was {pending['vote']}, but saving hasn’t been confirmed.")
+                    send_vote = st.button("Retry saving feedback", key=f"retry_{generation_id}")
+                else:
+                    yes_col, no_col = st.columns(2)
+                    yes = yes_col.button("Yes", key=f"yes_{generation_id}", width="stretch")
+                    no = no_col.button("No", key=f"no_{generation_id}", width="stretch")
+                    send_vote = yes or no
+                    if send_vote:
+                        pending = {"event_id": str(uuid4()), "vote": "Yes" if yes else "No"}
+                        result["feedback_pending"] = pending
+                if send_vote:
+                    if track_usage(action="feedback", event_id=pending["event_id"],
+                                   generation_id=generation_id, feedback=pending["vote"]):
+                        result["quality_feedback"] = pending["vote"]
+                        result.pop("feedback_pending", None)
+                        st.rerun()
+                    st.warning("Couldn’t confirm that your feedback was saved. You can retry or keep using the creative.")
     st.button("Start fresh", key="start_fresh_results", on_click=start_fresh,
               help="Clear the current photo, details, and outputs. Keep your selections.")
 
 with st.container(key="studio_footer"):
     st.html('<hr class="studio-footer">')
-    st.caption("When tracking is enabled, submitted creative details and usage are saved to the private team Sheet. Photos and raw pasted text are not saved there.")
+    st.caption("When tracking is enabled, submitted creative details, usage and optional feedback are saved to the private team Sheet. Photos and raw pasted text are not saved there.")
 
 if "last_claude_usage" in st.session_state:
     with st.expander("Claude usage · latest attempt", expanded=False):
