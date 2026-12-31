@@ -15,6 +15,16 @@
     "name": {"xy": [46, 729], "max_width": 381, "font_size": 63, "font": "display", "color": "#F3C536", "anchor": "lm", "stroke": 0, "shadow": [1, 6], "shadow_color": "#0F2030", "max_lines": 2},
     "metadata": {"start": [46, 815], "bottom": 990, "max_width": 380, "font_size": 28, "line_height": 48, "color": "#FFFFFF", "font": "bold", "uppercase": true, "order": ["bm", "ch", "rh"]},
     "extra_metadata": {"start": [46, 1013], "bottom": 1060, "max_width": 905, "font_size": 17, "line_height": 20, "color": "#FFFFFF", "font": "bold", "uppercase": true},
+    "shield_layout": {
+      "badge": "hdfc-slab-1-fee-shield.png",
+      "badge_box": [600, 403, 819, 631],
+      "clear_boxes": [[551, 446, 868, 505], [627, 690, 794, 707], [553, 737, 870, 796]],
+      "rules": [[630, 644, 790, 647], [630, 911, 790, 914]],
+      "name": {"xy": [47, 716], "max_width": 375, "font_size": 69, "font": "display", "color": "#F3C536", "anchor": "lm", "stroke": 0, "shadow": [2, 7], "shadow_color": "#0F2030", "max_lines": 1},
+      "metadata": {"start": [48, 793], "bottom": 948, "max_width": 386, "font_size": 28, "line_height": 52, "color": "#FFFFFF", "font": "bold", "stroke": 1, "uppercase": true, "order": ["bm", "ch", "rh", "branch"]},
+      "label": {"xy": [710, 727], "max_width": 365, "font_size": 66, "font": "display", "color": "#FFFFFF", "stroke": 0, "shadow": [3, 8], "shadow_color": "#0D3049"},
+      "value": {"xy": [710, 822], "max_width": 350, "font_size": 87, "font": "display", "color": "#F3C536", "stroke": 0, "shadow": [3, 9], "shadow_color": "#0D3049"}
+    },
     "values": {
       "total_runs": {"xy": [710, 586], "max_width": 377, "font_size": 162, "font": "run", "color": "#F5CA35", "stroke": 0, "shadow": [3, 11], "shadow_color": "#0D3049"},
       "total_fees": {"xy": [710, 851], "max_width": 372, "font_size": 73, "font": "display", "color": "#FFFFFF", "stroke": 0, "shadow": [2, 6], "shadow_color": "#0D3049"}
