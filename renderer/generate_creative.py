@@ -91,6 +91,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--broker", choices=["HDFC", "SMC"], default="HDFC")
     parser.add_argument("--total-runs", help="If supplied, selects the HDFC slab automatically")
     parser.add_argument("--slab", choices=("Slab 1", "Mid Slab", "Highest Slab"), help="HDFC template when Runs is omitted")
+    parser.add_argument("--fee-shield", action="store_true", help="Use the optional shield design on HDFC Slab 1")
     parser.add_argument("--bm")
     parser.add_argument("--am")
     parser.add_argument("--zm")
@@ -160,7 +161,7 @@ def scale_layout(layout: dict, size: tuple[int, int]) -> dict:
     if abs(size[1] / layout["reference_size"][1] - factor) > 0.01:
         raise ValueError("Template aspect ratio does not match the configured layout")
     lengths = {"photo_radius", "font_size", "max_width", "line_height", "bottom", "extrusion", "stroke", "head_width"}
-    vectors = {"xy", "start", "photo_box", "shadow", "collar"}
+    vectors = {"xy", "start", "photo_box", "shadow", "collar", "badge_box"}
 
     def scaled(value, key=""):
         if key == "optional_metric_clear":
@@ -171,7 +172,7 @@ def scale_layout(layout: dict, size: tuple[int, int]) -> dict:
             return round(value * factor)
         if key in vectors:
             return [round(v * factor) for v in value]
-        if key == "clear_boxes":
+        if key in ("clear_boxes", "rules"):
             return [[round(v * factor) for v in box] for box in value]
         return value
 
@@ -408,6 +409,24 @@ def draw_metadata(draw: ImageDraw.ImageDraw, supplied: dict[str, str], spec: dic
         rendered.extend(row)
         y += line_height
     return rendered
+
+
+def draw_shield_layout(canvas: Image.Image, spec: dict, fee_label: str | None) -> None:
+    for box in spec["clear_boxes"]:
+        clear_flattened_region(canvas, box)
+    x0, y0, x1, y1 = spec["badge_box"]
+    size = (x1 - x0, y1 - y0)
+    with Image.open(ASSETS_DIR / spec["badge"]) as source:
+        badge = source.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    mask = Image.new("L", size, 0)
+    edge = max(2, round(min(size) * .032))
+    ImageDraw.Draw(mask).rectangle((edge, edge, size[0] - edge - 1, size[1] - edge - 1), fill=255)
+    canvas.paste(badge, (x0, y0), mask.filter(ImageFilter.GaussianBlur(edge / 2)))
+    draw = ImageDraw.Draw(canvas)
+    for rule in spec["rules"]:
+        draw.rectangle(rule, fill="#F3C536")
+    if fee_label:
+        draw_fitted(draw, fee_label, spec["label"])
 
 
 def make_gradient(size: tuple[int, int], colors: tuple[str, str]) -> Image.Image:
@@ -853,13 +872,23 @@ def main() -> int:
     supplied = {key: str(value).strip() for key, value in supplied.items() if value is not None and str(value).strip()}
     cleared_metrics = clear_absent_metric_labels(canvas, supplied, layout)
 
+    shield = layout.get("shield_layout") if args.fee_shield else None
+    fee_key = "total_fees" if supplied.get("total_fees") else "ftd_subscription"
+    if shield:
+        draw_shield_layout(canvas, shield, ("TOTAL FEES" if fee_key == "total_fees" else "FTD FEES")
+                           if supplied.get(fee_key) else None)
     draw = ImageDraw.Draw(canvas)
     if rm_name:
-        draw_rm_name(draw, rm_name, layout["name"])
-    rendered: list[str] = draw_metadata(draw, supplied, layout["metadata"])
+        draw_rm_name(draw, rm_name, (shield or layout)["name"])
+    rendered: list[str] = draw_metadata(draw, supplied, (shield or layout)["metadata"])
+    if shield and (fee := supplied.get(fee_key)):
+        draw_fitted(draw, normalize_fee_value(re.sub(r"\s+FTD\s*$", "", fee, flags=re.I)), shield["value"])
+        rendered.append(fee_key)
     unsupported: list[str] = []
     for key in ("total_runs", "total_fees", "reward_points"):
         value = supplied.get(key)
+        if shield and key in ("total_runs", "total_fees"):
+            continue
         if not value or key in rendered:
             continue
         spec = layout["values"].get(key)
@@ -886,7 +915,7 @@ def main() -> int:
             **layout["extra_metadata"], "rows": rows, "order": [key for row in rows for key in row],
             "highlight_reward": False,
         }))
-    unsupported.extend(key for key in supplied if key not in rendered)
+    unsupported.extend(key for key in supplied if key not in rendered and not (shield and key == "total_runs"))
     output = args.output or automatic_output(args.output_dir, rm_name, runs, args.broker)
     output = output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -900,6 +929,7 @@ def main() -> int:
         "gradient": gradient_name if layout.get("photo_background") != "template" else None,
         "contest": layout.get("contest", "HDFC Year End Bonanza"),
         "broker": args.broker,
+        "fee_shield": bool(shield),
         "background_removed": args.image is not None,
         "rendered_fields": rendered,
         "unsupported_fields": unsupported,
