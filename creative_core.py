@@ -363,7 +363,7 @@ def normalize_extracted_details(data, details_text, broker, require_runs):
     return approved
 
 
-def render_creative(photo_path: Path | None, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None, portrait_cache: Path | None = None, broker: str = "HDFC", *, pre_cut: bool = False, portrait_preview: bool = False, slab: str | None = None) -> dict[str, Any]:
+def render_creative(photo_path: Path | None, details: dict[str, Any], output_path: Path, framing: dict[str, float] | None = None, portrait_cache: Path | None = None, broker: str = "HDFC", *, pre_cut: bool = False, portrait_preview: bool = False, slab: str | None = None, fee_shield: bool = False) -> dict[str, Any]:
     command = [
         sys.executable,
         str(RENDERER),
@@ -380,6 +380,8 @@ def render_creative(photo_path: Path | None, details: dict[str, Any], output_pat
         command.extend(["--total-runs", str(details["total_runs"])])
     elif broker == "HDFC" and slab:
         command.extend(["--slab", slab])
+    if broker == "HDFC" and fee_shield:
+        command.append("--fee-shield")
     flags = {
         "bm": "--bm",
         "am": "--am",
@@ -396,6 +398,8 @@ def render_creative(photo_path: Path | None, details: dict[str, Any], output_pat
     }
     for key, flag in flags.items():
         value = format_fee(details.get(key)) if key in ("total_fees", "ftd_subscription") else details.get(key)
+        if fee_shield and key in ("total_fees", "ftd_subscription") and value:
+            value = format_fee(re.sub(r"\s+FTD\s*$", "", value, flags=re.I))
         if value:
             command.extend([flag, str(value)])
     for key, flag in {"zoom": "--portrait-zoom", "x": "--portrait-x", "y": "--portrait-y"}.items():
