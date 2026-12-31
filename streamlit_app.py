@@ -25,7 +25,7 @@ from clipboard_photo import decode_clipboard_photo
 from bgclear_cutout import UnusableBgclearCutout, remove_background as bgclear_remove_background
 from cloudinary_cutout import remove_background as cloudinary_remove_background
 from creative_core import (
-    ALLOWED_SUFFIXES, APP_DIR, CAPTION_VARIATIONS, CONTESTS, MAX_UPLOAD_BYTES, CreativeError,
+    ALLOWED_SUFFIXES, APP_DIR, CAPTION_VARIATIONS, CONTESTS, HDFC_SLABS, MAX_UPLOAD_BYTES, CreativeError,
     build_whatsapp_caption, extract_with_claude as extract_details, extract_with_freeai, render_creative,
 )
 
@@ -145,16 +145,15 @@ def read_details(details_text, broker, model):
     return details
 
 
-def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL, background_engine: str = "standard", reviewed_details: dict | None = None, progress=None) -> dict[str, Any]:
+def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL, background_engine: str = "standard", reviewed_details: dict | None = None, progress=None, slab: str | None = None) -> dict[str, Any]:
     if not want_image and not want_caption:
         raise CreativeError("Select at least one output: image or caption.")
-    if want_image and not photo_bytes:
-        raise CreativeError("Please upload an RM photograph to generate an image.")
     if progress:
         progress(10, "Checking entered details" if reviewed_details is not None else "Reading pasted details")
-    details = reviewed_details if reviewed_details is not None else read_details(details_text, broker, model)
-    if want_image and broker == "HDFC" and details.get("total_runs") is None:
-        raise CreativeError("Please include the total runs to generate an HDFC image.")
+    details = reviewed_details if reviewed_details is not None else (
+        read_details(details_text, broker, model) if details_text.strip() else {}
+    )
+    layout_choice = {"slab": slab} if broker == "HDFC" and details.get("total_runs") is None and slab else {}
     if progress:
         progress(30, "Preparing selected outputs")
     result = {
@@ -171,6 +170,15 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
         temp_dir = Path(temp_name)
         photo_path = temp_dir / f"portrait{suffix}"
         output_path = temp_dir / "creative.png"
+        if photo_bytes is None:
+            if progress:
+                progress(50, "Rendering without a portrait")
+            summary = render_creative(None, details, output_path, broker=broker, **layout_choice)
+            if progress:
+                progress(90, "Preparing the PNG for download")
+            result.update(image=output_path.read_bytes(), slab=summary.get("slab"),
+                          unsupported_fields=summary.get("unsupported_fields", []))
+            return result
         photo_path.write_bytes(photo_bytes)
         portrait_cache = temp_dir / "cutout.png"
         actual_engine = background_engine
@@ -192,7 +200,7 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
                     cloudinary_remove_background(photo_path, cutout_input, cloudinary_credentials())
                 else:
                     bgclear_remove_background(photo_path, cutout_input, bgclear_key())
-                summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True)
+                summary = render_creative(cutout_input, details, output_path, framing, portrait_cache, broker, pre_cut=True, **layout_choice)
             except CreativeError as exc:
                 retry_standard = background_engine == "cloudinary" or (
                     background_engine == "bgclear" and (
@@ -209,7 +217,7 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
                 if progress:
                     progress(65, "Retrying the portrait with Standard")
                 try:
-                    summary = render_creative(photo_path, details, output_path, None, portrait_cache, broker)
+                    summary = render_creative(photo_path, details, output_path, None, portrait_cache, broker, **layout_choice)
                 except CreativeError as fallback_error:
                     provider = "Cloudinary" if background_engine == "cloudinary" else "bgclear"
                     raise CreativeError(f"{provider} couldn’t create the image, and the Standard retry failed: {fallback_error}") from None
@@ -217,7 +225,7 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
                 provider = "Cloudinary" if background_engine == "cloudinary" else "bgclear"
                 fallback_notice = f"{provider} couldn’t create the image. Standard was used automatically."
         else:
-            summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker)
+            summary = render_creative(photo_path, details, output_path, framing, portrait_cache, broker, **layout_choice)
         if progress:
             progress(90, "Preparing the PNG for download")
         result.update({
@@ -502,7 +510,7 @@ with st.container(key="output_controls"):
     output_options = st.columns(2)
     want_image = output_options[0].checkbox("Generate image", value=True, key="want_image")
     want_caption = output_options[1].checkbox("Generate caption", value=True, key="want_caption")
-    st.caption("A photo is only needed when generating an image.")
+    st.caption("The RM photo is optional. If omitted, the image uses the template’s empty portrait frame.")
 
 photo = None
 pasted_photo = None
@@ -597,6 +605,16 @@ def details_fields(values, key_prefix):
     return details, runs_valid
 
 
+def choose_slab(key, current=None):
+    options = tuple(HDFC_SLABS)
+    return st.selectbox("HDFC slab if Runs is blank", options,
+                        index=options.index(current) if current in HDFC_SLABS else 0,
+                        format_func=lambda name: f"{name} · {HDFC_SLABS[name]}",
+                        help="If Runs is provided, it takes precedence. Choosing a slab does not add a Runs value.",
+                        key=key)
+
+
+input_slab = None
 with st.expander("RM and performance details", expanded=True):
     entry_mode = st.radio("How would you like to provide the details?", ("Paste details", "Enter fields manually"),
                           horizontal=True, key="details_entry_mode")
@@ -604,8 +622,9 @@ with st.expander("RM and performance details", expanded=True):
     manual_details = None
     manual_valid = True
     details_text = ""
+    st.caption("All details are optional. Fill in only what you have.")
     if manual_mode:
-        st.caption("Enter the fields you have. Manual entry skips AI text extraction.")
+        st.caption("Manual entry skips AI text extraction.")
         manual_details, manual_valid = details_fields({}, f"manual_{broker}_{draft}")
     else:
         details_text = st.text_area(
@@ -630,6 +649,8 @@ with st.expander("RM and performance details", expanded=True):
             "Subs fees: 1400"
         ),
         )
+    if want_image and broker == "HDFC" and (not manual_mode or manual_details["total_runs"] is None):
+        input_slab = choose_slab(f"input_slab_{draft}")
 selected_model = None
 if want_image or not manual_mode:
     with st.expander("Advanced settings · AI model and background removal", expanded=False):
@@ -669,10 +690,7 @@ with st.container(key="review_input"):
 def edit_result_details(result):
     revision = result.get("revision", 0)
     reviewed_details, runs_valid = details_fields(result["details"], f"review_{draft}_{revision}")
-    fields_ready = bool(reviewed_details["rm_name"] and runs_valid and
-                        (not result.get("image") or broker != "HDFC" or reviewed_details["total_runs"] is not None))
-    if not reviewed_details["rm_name"]:
-        st.caption("Enter the RM name to continue.")
+    selected_slab = None
     if broker == "HDFC" and reviewed_details["total_runs"] is not None:
         runs = reviewed_details["total_runs"]
         slab_path = APP_DIR / "references/template-layouts.json"
@@ -681,8 +699,8 @@ def edit_result_details(result):
                          and layout["min_runs"] <= runs and (layout["max_runs"] is None or runs <= layout["max_runs"]))
         st.info(f"Selected template: **{slab_name}**")
     elif broker == "HDFC" and result.get("image"):
-        st.caption("Add Runs to select the HDFC template.")
-    return reviewed_details, fields_ready
+        selected_slab = choose_slab(f"review_slab_{draft}_{revision}", result.get("slab"))
+    return reviewed_details, runs_valid, selected_slab
 
 if submitted:
     st.session_state["last_claude_model"] = selected_model
@@ -694,31 +712,22 @@ if submitted:
     creative_outcome = "blocked" if want_image else "not_requested"
     failure_reason = None
     usage_images = usage_captions = 0
-    usage_details = manual_details
+    usage_details = manual_details if manual_mode else (None if details_text.strip() else {})
     if not want_image and not want_caption:
         failure_reason = "no_output"
         st.error("Select at least one output: image or caption.")
-    elif want_image and photo is None and pasted_photo is None:
-        failure_reason = "missing_photo"
-        st.error("Please upload or paste an RM photograph.")
-    elif manual_mode and (not manual_valid or not manual_details["rm_name"]):
+    elif manual_mode and not manual_valid:
         failure_reason = "invalid_manual_details"
-        st.error("Enter the RM name and check the Runs value.")
-    elif manual_mode and want_image and broker == "HDFC" and manual_details["total_runs"] is None:
-        failure_reason = "missing_runs"
-        st.error("Enter Runs to generate an HDFC image. Zero is allowed.")
-    elif not manual_mode and len(details_text.strip()) < 3:
-        failure_reason = "missing_details"
-        st.error("Please enter the RM name and creative details.")
+        st.error("Check the Runs value, or leave it blank to choose the HDFC slab.")
     else:
         photo_bytes = photo.getvalue() if want_image and photo is not None else None
-        suffix = Path(photo.name).suffix.lower() if photo_bytes else ".png"
+        suffix = Path(photo.name).suffix.lower() if want_image and photo is not None else ".png"
         if pasted_photo is not None:
             photo_bytes, suffix = pasted_photo
         if want_image and suffix not in ALLOWED_SUFFIXES:
             failure_reason = "photo_format"
             st.error("Upload a JPG, PNG, or WEBP photograph.")
-        elif want_image and (not photo_bytes or len(photo_bytes) > MAX_UPLOAD_BYTES):
+        elif want_image and photo_bytes is not None and (not photo_bytes or len(photo_bytes) > MAX_UPLOAD_BYTES):
             failure_reason = "photo_size"
             st.error("Choose a non-empty photograph that is 12 MB or smaller.")
         else:
@@ -732,7 +741,7 @@ if submitted:
                     new_result = generate(
                         photo_bytes, suffix, details_text, None, broker, want_image, want_caption,
                         model=selected_model, background_engine=background_engine,
-                        reviewed_details=manual_details, progress=report_progress,
+                        reviewed_details=manual_details, progress=report_progress, slab=input_slab,
                     )
                     new_result["revision"] = st.session_state.get("result_revision", 0) + 1
                     new_result["generation_id"] = generation_id
@@ -770,11 +779,10 @@ if submitted:
                     creative_outcome = "render_failed"
                 failure_reason = (
                     "details_extraction" if usage_details is None else
-                    "missing_runs" if want_image and broker == "HDFC" and usage_details.get("total_runs") is None else
                     "image_generation" if creative_outcome == "render_failed" else "unexpected"
                 )
     attempt_usage = st.session_state["last_claude_usage"] or {}
-    if manual_mode or st.session_state["last_usage_reused"] or usage_error == "validation":
+    if manual_mode or not details_text.strip() or st.session_state["last_usage_reused"] or usage_error == "validation":
         attempt_usage = {"input": 0, "output": 0, "cost": 0}
     elif selected_model == FREEAI_MODEL:
         attempt_usage = {"cost": 0}  # No Claude call for this route.
@@ -789,11 +797,11 @@ if submitted:
                 cost_inr=attempt_usage.get("cost"), error_code=usage_error,
                 duration_ms=(time.monotonic() - usage_started) * 1000)
 
-def update_result(result, *, details=None, framing=None):
+def update_result(result, *, details=None, framing=None, slab=None):
     updated = generate(
         result.get("source_photo"), result.get("source_suffix", ".png"), "", framing, result["broker"],
         bool(result.get("image")), bool(result.get("caption")), background_engine=result.get("background_engine", "standard"),
-        reviewed_details=details if details is not None else result["details"],
+        reviewed_details=details if details is not None else result["details"], slab=slab or result.get("slab"),
     )
     updated["background_fallback_notice"] = updated.get("background_fallback_notice") or result.get("background_fallback_notice")
     if result.get("caption_variant") is not None:
@@ -813,11 +821,11 @@ if result and ((want_image and result.get("image")) or (want_caption and result.
         st.caption(f"Template: {result['slab']}")
     with st.expander("Review or correct details"):
         st.caption("Apply corrections to the existing image and caption without asking the AI to read the text again.")
-        edited, ready = edit_result_details(result)
+        edited, ready, selected_slab = edit_result_details(result)
         if st.button("Apply corrections", disabled=not ready):
             try:
                 with studio_busy("Updating your creative", "Using your corrected details."):
-                    result = update_result(result, details=edited, framing=result.get("applied_framing"))
+                    result = update_result(result, details=edited, framing=result.get("applied_framing"), slab=selected_slab)
                 st.success("Details updated.")
             except CreativeError as exc:
                 st.error(str(exc))
@@ -836,7 +844,9 @@ if result and want_image and result.get("image"):
     elif result.get("background_engine") == "bgclear":
         st.caption("Background removed with bgclear (free preview)")
     preview = st.empty()
-    if not st.session_state.get("edit_photo"):
+    if not result.get("source_photo"):
+        st.caption("No RM photo was supplied.")
+    elif not st.session_state.get("edit_photo"):
         if st.button("Edit photo"):
             load_result_framing(result.get("applied_framing", {}))
             st.session_state["edit_photo"] = True
@@ -868,8 +878,10 @@ if result and want_image and result.get("image"):
             except CreativeError as exc:
                 st.error(str(exc))
     preview.image(result["image"], width="stretch")
-    safe_name = re.sub(r"[^a-z0-9]+", "-", result["details"]["rm_name"].lower()).strip("-") or "rm"
-    filename = (f"hdfc-year-end-bonanza-{safe_name}-{result['details']['total_runs']}-runs.png"
+    safe_name = re.sub(r"[^a-z0-9]+", "-", (result["details"].get("rm_name") or "").lower()).strip("-") or "rm"
+    runs = result["details"].get("total_runs")
+    run_suffix = f"-{runs}-runs" if runs is not None else ""
+    filename = (f"hdfc-year-end-bonanza-{safe_name}{run_suffix}.png"
                 if broker == "HDFC" else f"smc-rain-of-rewards-{safe_name}.png")
     share_component = register_component(
         "share_creative", html='<div class="image-actions"><button type="button" id="share-image">Share Image</button>'
