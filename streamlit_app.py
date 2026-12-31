@@ -145,7 +145,7 @@ def read_details(details_text, broker, model):
     return details
 
 
-def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL, background_engine: str = "standard", reviewed_details: dict | None = None, progress=None, slab: str | None = None, fee_shield: bool = False) -> dict[str, Any]:
+def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing: dict[str, float] | None = None, broker: str = "HDFC", want_image: bool = True, want_caption: bool = True, *, model: str = DEFAULT_CLAUDE_MODEL, background_engine: str = "standard", reviewed_details: dict | None = None, progress=None, slab: str | None = None) -> dict[str, Any]:
     if not want_image and not want_caption:
         raise CreativeError("Select at least one output: image or caption.")
     if progress:
@@ -154,8 +154,6 @@ def generate(photo_bytes: bytes | None, suffix: str, details_text: str, framing:
         read_details(details_text, broker, model) if details_text.strip() else {}
     )
     layout_choice = {"slab": slab} if broker == "HDFC" and details.get("total_runs") is None and slab else {}
-    if broker == "HDFC" and fee_shield:
-        layout_choice["fee_shield"] = True
     if progress:
         progress(30, "Preparing selected outputs")
     result = {
@@ -620,7 +618,6 @@ def choose_slab(key, current=None):
 
 
 input_slab = None
-fee_shield = False
 with st.expander("RM and performance details", expanded=True):
     entry_mode = st.radio("How would you like to provide the details?", ("Paste details", "Enter fields manually"),
                           horizontal=True, key="details_entry_mode")
@@ -657,9 +654,6 @@ with st.expander("RM and performance details", expanded=True):
         )
     if want_image and broker == "HDFC" and (not manual_mode or manual_details["total_runs"] is None):
         input_slab = choose_slab(f"input_slab_{draft}")
-    if want_image and broker == "HDFC":
-        fee_shield = st.checkbox("Use the Slab 1 shield design", key=f"fee_shield_{draft}",
-                                 help="On Slab 1 only, show the shield and gold fees instead of the Runs scorecard. Mid and Highest Slab keep their original artwork.")
 selected_model = None
 if want_image or not manual_mode:
     with st.expander("Advanced settings · AI model and background removal", expanded=False):
@@ -750,7 +744,7 @@ if submitted:
                     new_result = generate(
                         photo_bytes, suffix, details_text, None, broker, want_image, want_caption,
                         model=selected_model, background_engine=background_engine,
-                        reviewed_details=manual_details, progress=report_progress, slab=input_slab, fee_shield=fee_shield,
+                        reviewed_details=manual_details, progress=report_progress, slab=input_slab,
                     )
                     new_result["revision"] = st.session_state.get("result_revision", 0) + 1
                     new_result["generation_id"] = generation_id
@@ -811,7 +805,6 @@ def update_result(result, *, details=None, framing=None, slab=None):
         result.get("source_photo"), result.get("source_suffix", ".png"), "", framing, result["broker"],
         bool(result.get("image")), bool(result.get("caption")), background_engine=result.get("background_engine", "standard"),
         reviewed_details=details if details is not None else result["details"], slab=slab or result.get("slab"),
-        fee_shield=result.get("fee_shield", False),
     )
     updated["background_fallback_notice"] = updated.get("background_fallback_notice") or result.get("background_fallback_notice")
     if result.get("caption_variant") is not None:
