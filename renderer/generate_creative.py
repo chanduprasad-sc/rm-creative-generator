@@ -86,10 +86,11 @@ FONT_FAMILIES = {
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", required=True, type=Path, help="RM portrait image")
-    parser.add_argument("--rm-name", required=True, help="RM name")
+    parser.add_argument("--image", type=Path, help="Optional RM portrait image")
+    parser.add_argument("--rm-name", default="", help="Optional RM name")
     parser.add_argument("--broker", choices=["HDFC", "SMC"], default="HDFC")
-    parser.add_argument("--total-runs", help="Required for HDFC; optional for SMC")
+    parser.add_argument("--total-runs", help="If supplied, selects the HDFC slab automatically")
+    parser.add_argument("--slab", choices=("Slab 1", "Mid Slab", "Highest Slab"), help="HDFC template when Runs is omitted")
     parser.add_argument("--bm")
     parser.add_argument("--am")
     parser.add_argument("--zm")
@@ -336,11 +337,14 @@ def clear_flattened_region(canvas: Image.Image, box: list[int], sample_width: in
 def clear_absent_metric_labels(canvas: Image.Image, supplied: dict[str, str], layout: dict) -> list[str]:
     """Hide baked optional headings and separators when their values are absent."""
     cleared: list[str] = []
+    cleared_boxes = set()
     for key, boxes in layout.get("optional_metric_clear", {}).items():
         if supplied.get(key):
             continue
         for box in boxes:
-            clear_flattened_region(canvas, box)
+            if tuple(box) not in cleared_boxes:
+                clear_flattened_region(canvas, box)
+                cleared_boxes.add(tuple(box))
         cleared.append(key)
     return cleared
 
@@ -785,39 +789,41 @@ def place_portrait(
 
 
 
-def automatic_output(directory: Path, name: str, runs: int, broker: str = "HDFC") -> Path:
+def automatic_output(directory: Path, name: str, runs: int | None, broker: str = "HDFC") -> Path:
     safe_name = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "rm"
     if broker == "SMC":
         return directory / f"smc-rain-of-rewards-{safe_name}.png"
-    return directory / f"hdfc-year-end-bonanza-{safe_name}-{runs}-runs.png"
+    metric = f"-{runs}-runs" if runs is not None else ""
+    return directory / f"hdfc-year-end-bonanza-{safe_name}{metric}.png"
 
 
 def main() -> int:
     args = parse_args()
     if not 0.25 <= args.portrait_zoom <= 4.0 or not -1.5 <= args.portrait_x <= 1.5 or not -1.5 <= args.portrait_y <= 1.5:
         raise ValueError("Portrait zoom must be 0.25–4.0; position offsets must be -1.5–1.5")
-    if not args.image.is_file():
+    if args.image is not None and not args.image.is_file():
         raise ValueError(f"RM image does not exist: {args.image}")
     rm_name = args.rm_name.strip()
-    if not rm_name:
-        raise ValueError("RM name cannot be blank")
 
-    if args.broker == "HDFC" and args.total_runs is None:
-        raise ValueError("Total runs are required for HDFC")
-    runs = runs_as_int(args.total_runs) if args.total_runs is not None else 0
+    runs = runs_as_int(args.total_runs) if args.total_runs is not None else None
     layouts = json.loads(LAYOUTS_PATH.read_text(encoding="utf-8"))
-    slab, layout = select_layout(layouts, runs, args.broker)
+    if args.broker == "HDFC" and runs is None:
+        slab = args.slab or "Slab 1"
+        layout = layouts[slab]
+    else:
+        slab, layout = select_layout(layouts, runs or 0, args.broker)
     template_path = ASSETS_DIR / layout["template"]
     canvas = Image.open(template_path).convert("RGB")
     layout = scale_layout(layout, canvas.size)
     for box in layout.get("clear_boxes", []):
         clear_flattened_region(canvas, box)
     gradient_name = args.gradient or secrets.choice(tuple(GRADIENT_PALETTES))
-    place_portrait(
-        canvas, args.image, layout["photo_box"], int(layout.get("photo_radius", 8)),
-        gradient_name, layout.get("photo_shape", "rectangle"), layout.get("photo_background", "template"),
-        args.portrait_zoom, args.portrait_x, args.portrait_y, args.portrait_cache, args.pre_cut,
-    )
+    if args.image is not None:
+        place_portrait(
+            canvas, args.image, layout["photo_box"], int(layout.get("photo_radius", 8)),
+            gradient_name, layout.get("photo_shape", "rectangle"), layout.get("photo_background", "template"),
+            args.portrait_zoom, args.portrait_x, args.portrait_y, args.portrait_cache, args.pre_cut,
+        )
     if args.portrait_preview:
         output = args.output
         if output is None:
@@ -847,7 +853,8 @@ def main() -> int:
     cleared_metrics = clear_absent_metric_labels(canvas, supplied, layout)
 
     draw = ImageDraw.Draw(canvas)
-    draw_rm_name(draw, rm_name, layout["name"])
+    if rm_name:
+        draw_rm_name(draw, rm_name, layout["name"])
     rendered: list[str] = draw_metadata(draw, supplied, layout["metadata"])
     unsupported: list[str] = []
     for key in ("total_runs", "total_fees", "reward_points"):
@@ -892,7 +899,7 @@ def main() -> int:
         "gradient": gradient_name if layout.get("photo_background") != "template" else None,
         "contest": layout.get("contest", "HDFC Year End Bonanza"),
         "broker": args.broker,
-        "background_removed": True,
+        "background_removed": args.image is not None,
         "rendered_fields": rendered,
         "unsupported_fields": unsupported,
         "cleared_optional_metrics": cleared_metrics,
