@@ -91,7 +91,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--broker", choices=["HDFC", "SMC"], default="HDFC")
     parser.add_argument("--total-runs", help="If supplied, selects the HDFC slab automatically")
     parser.add_argument("--slab", choices=("Slab 1", "Mid Slab", "Highest Slab"), help="HDFC template when Runs is omitted")
-    parser.add_argument("--fee-shield", action="store_true", help="Use the optional shield design on HDFC Slab 1")
     parser.add_argument("--bm")
     parser.add_argument("--am")
     parser.add_argument("--zm")
@@ -872,7 +871,7 @@ def main() -> int:
     supplied = {key: str(value).strip() for key, value in supplied.items() if value is not None and str(value).strip()}
     cleared_metrics = clear_absent_metric_labels(canvas, supplied, layout)
 
-    shield = layout.get("shield_layout") if args.fee_shield else None
+    shield = layout.get("shield_layout")
     fee_key = "total_fees" if supplied.get("total_fees") else "ftd_subscription"
     if shield:
         draw_shield_layout(canvas, shield, ("TOTAL FEES" if fee_key == "total_fees" else "FTD FEES")
@@ -882,7 +881,12 @@ def main() -> int:
         draw_rm_name(draw, rm_name, (shield or layout)["name"])
     rendered: list[str] = draw_metadata(draw, supplied, (shield or layout)["metadata"])
     if shield and (fee := supplied.get(fee_key)):
-        draw_fitted(draw, normalize_fee_value(re.sub(r"\s+FTD\s*$", "", fee, flags=re.I)), shield["value"])
+        fee = re.sub(r"\s+FTD\s*$", "", fee, flags=re.I).strip()
+        thousands = re.fullmatch(r"([₹$]?\s*)(\d{1,18}(?:\.\d{1,6})?)\s*k", fee, re.I)
+        if thousands:
+            amount = format(Decimal(thousands[2]) * 1000, ",f")
+            fee = thousands[1] + (amount.rstrip("0").rstrip(".") if "." in amount else amount)
+        draw_fitted(draw, fee, shield["value"])
         rendered.append(fee_key)
     unsupported: list[str] = []
     for key in ("total_runs", "total_fees", "reward_points"):
