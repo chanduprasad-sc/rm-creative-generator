@@ -390,7 +390,8 @@ def draw_metadata(draw: ImageDraw.ImageDraw, supplied: dict[str, str], spec: dic
             "font": spec.get("font", "regular"),
             "color": spec.get("color", "#FFFFFF"),
             "anchor": spec.get("anchor", "lm"),
-            "stroke": 0,
+            "stroke": spec.get("stroke", 0),
+            "stroke_color": spec.get("color", "#FFFFFF"),
         }
         if "reward_points" in row and spec.get("highlight_reward", True):
             # Keep the optional reward line prominent while fitting all team rows.
